@@ -3,17 +3,36 @@
 macOS için sakin bir kontrol merkezi: görevler, notlar, ekran kenarında
 duran Edge Rail paneli ve sistem izleme. Her şey cihazda kalıyor.
 
-Kaynak `mac_utils/app` altında. Xcode projesi sürüm denetiminde durmuyor,
+## Kolay açılış
+
+Bu klasörde **GlassDo.command** dosyasına çift tıkla. Önce `/Applications/GlassDo.app`,
+yoksa mevcut Release veya Debug derlemesi açılır. Her açılışta yeniden derlemez;
+açık uygulamayı zorla kapatmaz. Yeni kaynak değişikliklerini kullanmak için önce
+derleme ve güncelleme gerekir. SSH/SFTP oturumun varsa güncellemeden önce tamamla.
+
+Panel simgelerinin üzerine gelerek açıklamalarını görebilirsin. **Hızlı ekle (+)**,
+görevler açık olsa da paneli kapatmadan doğrudan yazma alanını açar.
+Ana pencerenin solundaki **Sayfa ara** ile araçları bulabilir, **⌘,** ile ayarlara gidebilirsin.
+**Ayarlar → Genel → Masaüstü widget'ları** bölümünde yedi kartı ayrı ayrı açıp kapatabilir,
+aynı yerden macOS widget önizlemeleri ve kurulum açıklamasına ulaşabilirsin.
+Pencere önizlemeleri için **Ayarlar → Pencere Değiştirici → Ekran Kaydı** izni gerekir.
+⌘Q uygulamayı arka plana alır; tamamen kapatmak için menü çubuğundaki **Çık** kullanılır.
+
+Ekran bazında test sonuçları ve kalan kontroller: [29 Kasım işlev kontrolü](app/docs/qa-2026-11-29.md).
+
+## Geliştirici için çalıştırma
+
+Kaynak bu deponun `app/` klasöründe. Xcode projesi sürüm denetiminde durmuyor,
 `project.yml`den üretiliyor:
 
 ```bash
-cd mac_utils/app && xcodegen generate && open GlassDo.xcodeproj
+cd app && xcodegen generate && open GlassDo.xcodeproj
 ```
 
 Xcode açmadan derleyip çalıştırmak:
 
 ```bash
-cd mac_utils/app && scripts/run.sh
+cd app && scripts/run.sh
 ```
 
 Betik gerekirse projeyi yeniden üretiyor, Debug derliyor, çalışan eski
@@ -23,7 +42,7 @@ açıyor. `--log` çıktıyı terminale basar, `--build` yalnızca derler.
 Yalın hâli:
 
 ```bash
-cd mac_utils/app && xcodebuild -project GlassDo.xcodeproj -scheme GlassDo-macOS -configuration Debug build
+cd app && xcodebuild -project GlassDo.xcodeproj -scheme GlassDo-macOS -configuration Debug build
 ```
 
 `main`'e her push'ta GitHub Actions imzasız bir Release derleyip

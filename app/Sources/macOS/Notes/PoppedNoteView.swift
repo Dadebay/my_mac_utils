@@ -17,6 +17,7 @@ struct PoppedNoteView: View {
 
     var body: some View {
         PoppedNoteContent(note: note, onClose: onClose)
+            .font(.app(.bodyLarge))
             .preferredColorScheme((AppTheme(rawValue: themeRaw) ?? .dark).colorScheme)
     }
 }

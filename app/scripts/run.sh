@@ -10,7 +10,7 @@
 # Gereken tek şey Xcode komut satırı araçları ve xcodegen:
 #   brew install xcodegen
 #
-# İlk çalıştırma uzun sürüyor: Firebase ve RevenueCat paketleri indiriliyor.
+# İlk çalıştırma uzun sürüyor: Firebase paketi indiriliyor.
 # Sonraki çalıştırmalar hem paketleri hem derleme çıktısını yeniden
 # kullanıyor.
 
@@ -46,7 +46,7 @@ if [ ! -d "$PROJECT" ] || [ project.yml -nt "$PROJECT" ]; then
   xcodegen generate
 fi
 
-# Paketler (Firebase, RevenueCat) buraya bir kez klonlanıyor ve bütün
+# Paketler (Firebase) buraya bir kez klonlanıyor ve bütün
 # derlemeler onu paylaşıyor. Derleme klasörünün içine klonlansalardı
 # `build-debug` her silindiğinde yüzlerce megabayt yeniden inerdi —
 # firebase-ios-sdk küçük bir depo değil.

@@ -9,12 +9,10 @@ import GlassDoKit
 /// kenar çubuğu bir hizada, sağdaki içerik başka bir hizada başlıyor.
 /// Buradaki her değer bir kere tanımlanıp her iki sütunda da okunuyor.
 enum SettingsMetrics {
-    /// Kenar boşlukları işlemci panosuyla (`SystemMetricPage`) birebir
-    /// aynı: iki sayfa aynı pencerede, aynı kenar çubuğunun yanında açılıyor
-    /// ve kartları aynı çizgide başlamalı. Eskiden ayarlar 28 pt içerideydi,
-    /// sayfa değiştirince bütün içerik yana kayıyordu.
-    static let contentTopInset: CGFloat = 6
-    static let contentHorizontalInset: CGFloat = 16
+    /// Kenar boşlukları ölçer sayfalarıyla (`SystemMetricPage`) aynı:
+    /// sayfa değişince başlık ve kartlar yerinden oynamasın.
+    static let contentTopInset: CGFloat = 16
+    static let contentHorizontalInset: CGFloat = 24
     static let contentBottomInset: CGFloat = 24
 
     /// Kartlar arası boşluk — panodaki satırlarla aynı.
@@ -34,17 +32,30 @@ enum SettingsMetrics {
 struct SettingsCard<Content: View>: View {
     var title: String? = nil
     var subtitle: String? = nil
+    /// Başlığın solundaki renkli daire — ölçer kartlarıyla aynı işaret.
+    var symbol: String? = nil
+    var tint: Color = .appAccent
     var trailing: AnyView? = nil
     @ViewBuilder let content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if title != nil || trailing != nil {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: symbol == nil ? .firstTextBaseline : .top, spacing: 8) {
                     if let title {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(title)
-                                .font(.app(.titleLarge, weight: .semibold))
+                        VStack(alignment: .leading, spacing: symbol == nil ? 2 : 8) {
+                            HStack(spacing: 8) {
+                                if let symbol {
+                                    Image(systemName: symbol)
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(tint)
+                                        .frame(width: 24, height: 24)
+                                        .background(Circle().fill(tint.opacity(0.14)))
+                                        .accessibilityHidden(true)
+                                }
+                                Text(title)
+                                    .font(.app(.titleLarge, weight: .semibold))
+                            }
                             if let subtitle {
                                 Text(subtitle)
                                     .font(.app(.body))
@@ -141,6 +152,18 @@ struct SettingsColumns<Leading: View, Trailing: View>: View {
     }
 }
 
+/// Uzun bir sayfayı bölümlere ayıran başlık.
+struct SettingsGroupTitle: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.app(size: 17, weight: .semibold))
+            .padding(.top, 14)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
 struct SettingsRowDivider: View {
     var body: some View {
         Divider()
@@ -197,6 +220,28 @@ struct ValueSlider: View {
                 .background(Circle().fill(Color.primary.opacity(0.08)))
         }
         .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Düz toggle
+
+struct SettingsToggleRow: View {
+    let label: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(label)
+                .font(.app(.headline))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityHidden(true)
+            Spacer(minLength: 0)
+            Toggle(label, isOn: $isOn)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .labelsHidden()
+        }
+        .padding(.vertical, 9)
     }
 }
 

@@ -45,6 +45,9 @@ public enum MetaballZones {
     /// sıfıra tam denk gelmesini beklemek gerçek fare hareketinde asla
     /// olmuyor.
     public static let snapDistance: CGFloat = 3
+    /// Fare bırakıldığında kenara oturtma alanı. Görsel birleşme için
+    /// kullanılan 3 pt eşiği tıklamayla tutturmak gereksiz yere zordu.
+    public static let releaseSnapDistance: CGFloat = 20
 
     /// Dışa yönlü hıza göre gerçek kopma mesafesi. Hızlı bir fırlatmada
     /// kullanıcı zaten "bırakıyorum" diyor — tam mesafeyi beklemek elini
@@ -101,8 +104,9 @@ public enum MetaballZones {
     /// `outwardVelocity` negatifse (kenara doğru hareket) projeksiyon
     /// mesafeyi düşürür.
     public static func shouldReattachOnRelease(distance: CGFloat, outwardVelocity: CGFloat) -> Bool {
+        if distance <= snapDistance { return true }
         let projected = projectedDistance(current: distance, outwardVelocity: outwardVelocity)
-        return projected <= snapDistance
+        return projected <= releaseSnapDistance
     }
 }
 

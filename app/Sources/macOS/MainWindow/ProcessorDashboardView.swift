@@ -356,9 +356,7 @@ struct ProcessorDashboardView: View {
                 cardHeader(
                     title: L10n.batteryLabel,
                     subtitle: batteryStatusText,
-                    trailing: battery.temperature > 0
-                        ? String(format: "%.0f°C", battery.temperature)
-                        : nil
+                    trailing: battery.temperature.map { String(format: "%.0f°C", $0) }
                 )
 
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -402,8 +400,43 @@ struct ProcessorDashboardView: View {
                     valueRow(L10n.batteryVoltageLabel, String(format: "%.2f V", battery.voltage))
                 }
 
+                if let charger = battery.charger {
+                    Divider().opacity(0.3)
+                    chargerRows(charger)
+                }
+
+                if let drainText = battery.drainText {
+                    Label(drainText, systemImage: "exclamationmark.triangle.fill")
+                        .font(.app(.body))
+                        .foregroundStyle(SystemPalette.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
                 Spacer(minLength: 0)
             }
+        }
+    }
+
+    private func chargerRows(_ charger: ChargerStats) -> some View {
+        VStack(spacing: 9) {
+            if charger.ratedWatts > 0 {
+                valueRow(L10n.chargerRatedLabel, String(format: "%.0f W", charger.ratedWatts))
+            }
+            if let watts = charger.inputWatts, let volts = charger.inputVoltage, let amps = charger.inputAmperage {
+                valueRow(L10n.chargerInputLabel, String(format: "%.1f W · %.1f V · %.2f A", watts, volts, amps))
+            }
+            if let load = charger.systemLoadWatts {
+                valueRow(L10n.macLoadLabel, String(format: "%.1f W", load))
+            }
+            if !charger.offeredVoltages.isEmpty {
+                valueRow(
+                    L10n.chargerVoltagesLabel,
+                    charger.offeredVoltages.map { String(format: "%g", $0) }.joined(separator: " / ") + " V"
+                )
+            }
+            // shortcut: macOS Mac'in giriş sınırını bildirmiyor, USB-C PD aralığı sabit;
+            // 16" modellerin MagSafe'teki 28 V'u gerekirse model tablosu eklenmeli.
+            valueRow(L10n.macVoltageRangeLabel, "5–20 V")
         }
     }
 
@@ -564,6 +597,7 @@ struct ProcessorDashboardView: View {
     /// Üst satırda tek cümlede durum: şarj mı oluyor, adaptör takılı mı,
     /// yoksa bataryadan mı çalışıyor.
     private var batteryStatusText: String {
+        if battery.pluggedInDrain != nil { return L10n.batteryPluggedInDrainLabel }
         if battery.isCharging { return L10n.batteryChargingLabel }
         if battery.isAdapterConnected { return L10n.batteryAdapterLabel }
         if let minutes = battery.minutesRemaining, minutes > 0 {
@@ -574,6 +608,7 @@ struct ProcessorDashboardView: View {
 
     private var batteryTint: Color {
         if battery.isCharging { return SystemPalette.positive }
+        if battery.pluggedInDrain != nil, battery.chargePercent > 10 { return SystemPalette.warning }
         if battery.chargePercent <= 10 { return SystemPalette.danger }
         if battery.chargePercent <= 20 { return SystemPalette.warning }
         return SystemPalette.accent

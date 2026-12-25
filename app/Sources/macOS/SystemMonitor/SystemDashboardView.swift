@@ -1,10 +1,8 @@
 import SwiftUI
 import GlassDoKit
 
-/// Bütün sistem ölçerlerini tek sütunda, ayraçlarla bölünmüş kartlar hâlinde
-/// gösterir. Kartlar arasında kutu içinde kutu görüntüsü oluşmasın diye
-/// çerçeve değil ayraç kullanılıyor — referans tasarımdaki gibi tek bir
-/// yüzey üzerinde okunur.
+/// Bütün sistem ölçerleri tek sayfada. Boyları yakın kartlar yan yana
+/// duruyor, dar pencerede alt alta iniyor; geniş grafiği olanlar tam satır.
 struct SystemDashboardView: View {
     private let controller = SystemStatsController.shared
     private let widgets = DesktopWidgetController.shared
@@ -24,89 +22,107 @@ struct SystemDashboardView: View {
 
     var body: some View {
         ScrollView {
-            // Kartlar tek bir dar sütunda ayraçlarla değil, pencereyle
-            // birlikte çoğalan sütunlarda duruyor — "CPU & Batarya"
-            // sayfasıyla aynı düzen dili. Sütun sayısını `.adaptive`
-            // belirliyor: kart 360 pt'nin altına inmiyor, artan yer yeni
-            // bir sütuna gidiyor.
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 330), spacing: 14)],
-                alignment: .leading,
-                spacing: 14
-            ) {
-                ProcessorCard(
-                    cpu: controller.cpu,
-                    reduceMotion: reduceMotion,
-                    onOpenSettings: { openSettings() },
-                    onDetach: { widgets.open(.processor) }
-                )
-                .dashboardCard()
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L10n.systemOverviewTitle)
+                        .font(.app(size: 24, weight: .semibold))
+                    Text(L10n.s(
+                        "Mac'inin temel ölçümleri tek yerde.",
+                        "Your Mac's key metrics in one place.",
+                        "Основные показатели Mac в одном месте."
+                    ))
+                    .font(.app(.bodyLarge))
+                    .foregroundStyle(.secondary)
+                }
 
-                MemoryCard(
-                    memory: controller.memory,
-                    reduceMotion: reduceMotion,
-                    animation: animation,
-                    onOpenSettings: { openSettings() },
-                    onDetach: { widgets.open(.memory) }
-                )
-                .dashboardCard()
+                pair {
+                    ProcessorCard(
+                        cpu: controller.cpu,
+                        reduceMotion: reduceMotion,
+                        onOpenSettings: openSettings,
+                        onDetach: { widgets.open(.processor) }
+                    )
+                    .dashboardCard()
 
-                NetworkCard(
-                    // Hız testi panoda kendi kartında; burada ikinci kez
-                    // görünmesin.
-                    showsSpeedTest: false,
-                    network: controller.network,
-                    reduceMotion: reduceMotion,
-                    onOpenSettings: { openSettings() },
-                    onDetach: { widgets.open(.network) }
-                )
-                .dashboardCard()
+                    MemoryCard(
+                        memory: controller.memory,
+                        reduceMotion: reduceMotion,
+                        animation: animation,
+                        onOpenSettings: openSettings,
+                        onDetach: { widgets.open(.memory) }
+                    )
+                    .dashboardCard()
+                }
+
+                pair {
+                    DiskCard(
+                        disk: controller.disk,
+                        reduceMotion: reduceMotion,
+                        animation: animation,
+                        onOpenSettings: openSettings,
+                        onDetach: { widgets.open(.disk) }
+                    )
+                    .dashboardCard()
+
+                    NetworkCard(
+                        network: controller.network,
+                        reduceMotion: reduceMotion,
+                        onOpenSettings: openSettings,
+                        onDetach: { widgets.open(.network) }
+                    )
+                    .dashboardCard()
+                }
 
                 NetworkActivityCard(
                     network: controller.network,
                     reduceMotion: reduceMotion,
-                    onOpenSettings: { openSettings() },
+                    onOpenSettings: openSettings,
                     onDetach: { widgets.open(.networkActivity) }
                 )
                 .dashboardCard()
 
-                SpeedTestSection(network: controller.network)
+                pair {
+                    BatteryCard(
+                        battery: controller.battery,
+                        reduceMotion: reduceMotion,
+                        animation: animation,
+                        onOpenSettings: openSettings,
+                        onDetach: { widgets.open(.battery) }
+                    )
                     .dashboardCard()
 
-                BatteryCard(
-                    battery: controller.battery,
-                    reduceMotion: reduceMotion,
-                    animation: animation,
-                    onOpenSettings: { openSettings() },
-                    onDetach: { widgets.open(.battery) }
-                )
-                .dashboardCard()
+                    BatteryHealthCard(
+                        battery: controller.battery,
+                        reduceMotion: reduceMotion,
+                        animation: animation,
+                        onOpenSettings: openSettings,
+                        onDetach: { widgets.open(.batteryHealth) }
+                    )
+                    .dashboardCard()
+                }
 
-                BatteryHealthCard(
-                    battery: controller.battery,
-                    reduceMotion: reduceMotion,
-                    animation: animation,
-                    onOpenSettings: { openSettings() },
-                    onDetach: { widgets.open(.batteryHealth) }
-                )
-                .dashboardCard()
-
-                DiskCard(
-                    disk: controller.disk,
-                    reduceMotion: reduceMotion,
-                    animation: animation,
-                    onOpenSettings: { openSettings() },
-                    onDetach: { widgets.open(.disk) }
-                )
-                .dashboardCard()
+                SpeedTestSection(network: controller.network)
+                    .dashboardCard()
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 24)
+            .padding(.top, 16)
+            .padding(.bottom, 24)
         }
-        .background { ChromeAmbience(placement: .content) }
+        .scrollBounceBehavior(.basedOnSize)
         .navigationTitle(L10n.systemOverviewTitle)
         .task { controller.start() }
         .onDisappear { controller.stop() }
     }
 
+    /// Yan yana iki kart eşit yükseklikte; yer yoksa alt alta.
+    private func pair<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let cards = content()
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 16) { cards }
+                .fixedSize(horizontal: false, vertical: true)
+                // İdeal genişlik sabit: uzun açıklama satırları eşiği büyütmesin.
+                .frame(minWidth: 640, idealWidth: 640)
+            VStack(spacing: 16) { cards }
+        }
+    }
 }

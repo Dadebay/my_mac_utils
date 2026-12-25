@@ -47,4 +47,20 @@ enum ProcessSafety {
         guard !protectedNames.contains(name) else { return false }
         return isOwnedByCurrentUser(pid)
     }
+
+    static func isRunning(_ pid: pid_t) -> Bool {
+        kill(pid, 0) == 0 || errno == EPERM
+    }
+
+    static func processName(_ pid: pid_t) -> String? {
+        var buffer = [CChar](repeating: 0, count: 256)
+        guard proc_name(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+
+    static func hasAnotherProcess(named name: String, excluding pid: pid_t) -> Bool {
+        ProcessMetrics.allProcessIDs().contains { candidate in
+            candidate != pid && processName(candidate) == name
+        }
+    }
 }

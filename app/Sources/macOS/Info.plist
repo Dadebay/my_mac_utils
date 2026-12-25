@@ -22,6 +22,8 @@
 	<string>1</string>
 	<key>LSUIElement</key>
 	<false/>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Uygulamaların sesini ayrı ayrı ayarlamak için. Ses kaydedilmez. / To adjust each app's volume separately. No audio is recorded. / Для отдельной настройки громкости приложений. Звук не записывается.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string></string>
 </dict>

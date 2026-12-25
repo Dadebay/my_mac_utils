@@ -53,13 +53,6 @@ enum SystemFormat {
 // MARK: - Ağ
 
 struct NetworkCard: View {
-    /// Panoda hız testi kendi kartında duruyor; orada bu kartın içinde
-    /// ikinci kez görünmesin diye kapatılıyor. Menü çubuğu popover'ında
-    /// ayrı bir kart yok, orada açık kalıyor.
-    ///
-    /// `network`'ten önce: çağrı yerleri bayrağı ilk argüman olarak
-    /// veriyor, Swift'te bellek düzeni sırası çağrı sırasını belirliyor.
-    var showsSpeedTest = true
     let network: NetworkStats
     var reduceMotion = false
     var onOpenSettings: (() -> Void)?
@@ -69,13 +62,14 @@ struct NetworkCard: View {
         StatCard(
             symbolName: "globe",
             title: L10n.networkDataLabel,
+            tint: SystemPalette.secondary,
             onOpenSettings: onOpenSettings,
             onDetach: onDetach
         ) {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L10n.networkTodayLabel)
-                        .font(.app(.headline))
+                        .font(.app(.caption, weight: .medium))
                         .foregroundStyle(.secondary)
 
                     StatHeadline(
@@ -95,20 +89,8 @@ struct NetworkCard: View {
 
                 Text(L10n.networkHistoryHint)
                     .font(.app(.caption))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-
-                if showsSpeedTest {
-                    Divider().overlay(Color.primary.opacity(0.08))
-
-                    // Günlük toplamların grafiği yerine: menü çubuğu
-                    // popover'ı dar, otuz günlük bir çubuk grafik burada
-                    // zaten okunmuyordu. Aynı hız testi bileşeni ana
-                    // pencere ve kenar panelindeki ağ sayfalarında da
-                    // kullanılıyor — üçü aynı tasarımı paylaşsın diye
-                    // burada da o.
-                    SpeedTestSection(isCompact: true)
-                }
             }
         }
     }
@@ -127,6 +109,7 @@ struct NetworkActivityCard: View {
         StatCard(
             symbolName: "antenna.radiowaves.left.and.right",
             title: L10n.networkActivityLabel,
+            tint: SystemPalette.secondary,
             onOpenSettings: onOpenSettings,
             onDetach: onDetach
         ) {
@@ -134,17 +117,17 @@ struct NetworkActivityCard: View {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(L10n.networkConnectionLabel)
-                            .font(.app(.bodyLarge))
+                            .font(.app(.caption, weight: .medium))
                             .foregroundStyle(.secondary)
 
                         Text(network.interfaceName.isEmpty ? "—" : network.interfaceName)
-                            .font(.app(.title, weight: .semibold))
+                            .font(.app(size: 17, weight: .semibold))
                             .lineLimit(1)
 
                         if !network.localAddress.isEmpty {
                             Label(network.localAddress, systemImage: "network")
                                 .font(.app(.body))
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(.secondary)
                                 .labelStyle(.titleAndIcon)
                                 .lineLimit(1)
                         }
@@ -183,7 +166,7 @@ struct NetworkActivityCard: View {
                 .foregroundStyle(color)
 
             Text(value)
-                .font(.app(.titleLarge, weight: .semibold))
+                .font(.app(size: 17, weight: .semibold))
                 .monospacedDigit()
                 .contentTransition(reduceMotion ? .identity : .numericText())
                 .lineLimit(1)
@@ -205,6 +188,7 @@ struct BatteryCard: View {
         StatCard(
             symbolName: "battery.100percent",
             title: L10n.batteryLabel,
+            tint: battery.isCharging ? SystemPalette.positive : SystemPalette.accent,
             onOpenSettings: onOpenSettings,
             onDetach: onDetach
         ) {
@@ -221,7 +205,7 @@ struct BatteryCard: View {
                             StatPillRow {
                                 StatPill(
                                     label: L10n.batteryTemperatureLabel,
-                                    value: SystemFormat.decimals(battery.temperature, 0, unit: "°C"),
+                                    value: battery.temperature.map { SystemFormat.decimals($0, 0, unit: "°C") } ?? "—",
                                     tint: temperatureTint,
                                     reduceMotion: reduceMotion
                                 )
@@ -243,7 +227,7 @@ struct BatteryCard: View {
                             color: battery.isCharging ? SystemPalette.positive : SystemPalette.accent,
                             animation: animation
                         )
-                        .frame(width: 62, height: 96)
+                        .frame(width: 48, height: 76)
                     }
 
                     StatColumns(
@@ -302,8 +286,9 @@ struct BatteryCard: View {
     /// Apple dizüstülerinde 35 °C üstü sıcaklık dikkat çekmeli, 45 °C üstü
     /// uyarı — eşikler batarya ömrü açısından anlamlı.
     private var temperatureTint: Color? {
-        if battery.temperature >= 45 { return SystemPalette.danger }
-        if battery.temperature >= 35 { return SystemPalette.warning }
+        guard let temperature = battery.temperature else { return nil }
+        if temperature >= 45 { return SystemPalette.danger }
+        if temperature >= 35 { return SystemPalette.warning }
         return nil
     }
 }
@@ -319,8 +304,9 @@ struct BatteryHealthCard: View {
 
     var body: some View {
         StatCard(
-            symbolName: "heart.text.square",
+            symbolName: "heart.fill",
             title: L10n.batteryHealthLabel,
+            tint: conditionColor,
             onOpenSettings: onOpenSettings,
             onDetach: onDetach
         ) {
@@ -354,10 +340,10 @@ struct BatteryHealthCard: View {
                         StatRingGauge(
                             fraction: battery.healthFraction,
                             color: conditionColor,
-                            lineWidth: 14,
+                            lineWidth: 11,
                             animation: animation
                         )
-                        .frame(width: 86, height: 86)
+                        .frame(width: 76, height: 76)
                     }
                 }
             } else {
@@ -434,10 +420,10 @@ struct MemoryCard: View {
                             (Double(memory.wired) / Double(max(memory.total, 1)), SystemPalette.secondary),
                             (Double(memory.compressed) / Double(max(memory.total, 1)), SystemPalette.tertiary),
                         ],
-                        lineWidth: 14,
+                        lineWidth: 11,
                         animation: animation
                     )
-                    .frame(width: 86, height: 86)
+                    .frame(width: 76, height: 76)
                 }
 
                 StatLegend(
@@ -496,6 +482,7 @@ struct DiskCard: View {
         StatCard(
             symbolName: "internaldrive",
             title: L10n.diskLabel,
+            tint: usageTint,
             onOpenSettings: onOpenSettings,
             onDetach: onDetach
         ) {
@@ -532,10 +519,10 @@ struct DiskCard: View {
                     StatRingGauge(
                         fraction: disk.usedFraction,
                         color: usageTint,
-                        lineWidth: 14,
+                        lineWidth: 11,
                         animation: animation
                     )
-                    .frame(width: 86, height: 86)
+                    .frame(width: 76, height: 76)
                 }
             }
         }
@@ -561,6 +548,7 @@ struct ProcessorCard: View {
         StatCard(
             symbolName: "cpu",
             title: L10n.processorLoadLabel,
+            tint: thermalTint ?? SystemPalette.accent,
             onOpenSettings: onOpenSettings,
             onDetach: onDetach
         ) {
@@ -611,15 +599,14 @@ struct ProcessorCard: View {
                         HStack(spacing: 6) {
                             Text(L10n.processorCoreActivityLabel)
                                 .font(.app(.body, weight: .semibold))
-                                .foregroundStyle(.secondary)
 
                             Spacer(minLength: 4)
 
                             if let busiest = PerCoreLoadChart.busiest(in: cpu.perCoreUsage) {
                                 Text(L10n.processorBusiestCore(busiest.number, busiest.usage))
-                                    .font(.app(.body, weight: .medium))
+                                    .font(.app(.caption, weight: .medium))
                                     .monospacedDigit()
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(.secondary)
                                     .contentTransition(reduceMotion ? .identity : .numericText())
                                     .lineLimit(1)
                             }

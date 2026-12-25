@@ -13,19 +13,14 @@ packages:
     url: https://github.com/firebase/firebase-ios-sdk
     from: 11.0.0
 
-  # Satın alma ve "Pro açık mı" kontrolü doğrudan RevenueCat sunucusuyla
-  # konuşuyor — makbuz doğrulaması orada yapıldığı için bu akış kendi
-  # arka ucumuzu gerektirmiyor. `functions/` yalnızca promo kod ve admin
-  # paneli için; onlar secret anahtar kullandığından uygulamaya konulamaz.
-  RevenueCat:
-    url: https://github.com/RevenueCat/purchases-ios
-    from: 5.0.0
-
   # Resim dönüştürücünün WebP çıktısı için: macOS WebP'yi okuyor ama
   # yazamıyor, kodlayıcı libwebp'den geliyor.
   libwebp:
     url: https://github.com/the-swift-collective/libwebp
     from: 1.4.0
+
+  SwiftTerm:
+    path: Vendor/SwiftTerm
 
 settings:
   base:
@@ -61,9 +56,13 @@ targets:
           - GlassDoWidgetBundle.swift
       - path: Config/GoogleService-Info.plist
         buildPhase: resources
+      # Telefonda çalışan SOCKS5 sunucusu (bkz. `PhoneInternet`).
+      - path: Config/phone-internet/phone-socks.dex
+        buildPhase: resources
     dependencies:
       - target: GlassDoKit
       - target: GlassDoWidgets
+      - target: GlassDoFinderMenu
       # `embed: false`: ajan `Contents/Resources`'a kendiliğinden
       # kopyalanmasın. Zaten "Embed Network Agent" adımıyla
       # `Contents/MacOS`'a konuyor; ikinci kopya hem gereksiz hem de
@@ -75,17 +74,18 @@ targets:
         product: FirebaseCore
       - package: Firebase
         product: FirebaseFirestore
-      # Anonim oturum: RevenueCat'in `appUserID`'si bu `uid` oluyor.
+      # Anonim oturum (satın alma katmanı kalktı; bu ürün şimdilik yalnızca
+      # ileride `functions/` tarafı için duruyor).
       # Cihazda üretilen bir UUID de yeterdi, ama `functions/`'daki promo
       # kod akışı `request.auth.uid` bekliyor — aynı kimliği kullanmak,
       # ileride o backend devreye girdiğinde uygulamada hiçbir değişiklik
       # gerektirmemesini sağlıyor. Firebase Auth ücretsiz planda çalışır.
       - package: Firebase
         product: FirebaseAuth
-      - package: RevenueCat
-        product: RevenueCat
       - package: libwebp
         product: libwebp
+      - package: SwiftTerm
+        product: SwiftTerm
     # `GlassDoNetworkAgent` bir `tool` ürünü: xcodegen'in `embed: true`
     # bağımlılık mekanizması yalnızca uygulama uzantısı/framework gibi
     # gömülebilir ürün türlerini otomatik algılıyor, çıplak bir komut satırı
@@ -107,6 +107,12 @@ targets:
             mkdir -p "${CODESIGNING_FOLDER_PATH}/Contents/Resources"
             cp "$SRC/NOTICE.txt" "${CODESIGNING_FOLDER_PATH}/Contents/Resources/adb-NOTICE.txt"
           fi
+      - name: Embed SwiftTerm license
+        script: |
+          set -e
+          mkdir -p "${CODESIGNING_FOLDER_PATH}/Contents/Resources"
+          cp "${SRCROOT}/Vendor/SwiftTerm/LICENSE" \
+             "${CODESIGNING_FOLDER_PATH}/Contents/Resources/SwiftTerm-LICENSE.txt"
       - name: Embed Network Agent
         script: |
           set -e
@@ -137,6 +143,10 @@ targets:
       properties:
         LSUIElement: false
         NSHumanReadableCopyright: ""
+        # Uygulama başına ses (bkz. `PerAppVolumeController`). Sistem bu metni
+        # izin penceresinde gösteriyor; uygulama dili sistemden bağımsız
+        # seçildiği için üç dil bir arada.
+        NSAudioCaptureUsageDescription: "Uygulamaların sesini ayrı ayrı ayarlamak için. Ses kaydedilmez. / To adjust each app's volume separately. No audio is recorded. / Для отдельной настройки громкости приложений. Звук не записывается."
         # `AppBrandMark` bu anahtara bakıp gerçek ikonu mu yoksa çizdiği
         # yer tutucuyu mu göstereceğine karar veriyor.
         CFBundleIconName: AppIcon
@@ -176,6 +186,25 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
 
+  # Finder'da sağ tık → "Yeni Belge". Kullanıcının Sistem Ayarları'ndan
+  # bir kez açması gerekiyor; macOS uzantıları kendiliğinden etkinleştirmiyor.
+  GlassDoFinderMenu:
+    type: app-extension
+    platform: macOS
+    sources: [Sources/FinderMenu]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.dadebay.GlassDo-macOS.FinderMenu
+        CODE_SIGN_ENTITLEMENTS: Config/GlassDoFinderMenu.entitlements
+        SKIP_INSTALL: YES
+    info:
+      path: Sources/FinderMenu/Info.plist
+      properties:
+        CFBundleDisplayName: GlassDo
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.FinderSync
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).FinderMenuExtension
+
   GlassDoKitTests:
     type: bundle.unit-test
     platform: macOS
@@ -192,14 +221,31 @@ targets:
       # Disk analizi de öyle: "en büyük uygulamalar" kuralları (yalnızca
       # `.app`, sistem uygulamaları silinemez) testle korunuyor.
       - path: Sources/macOS/SystemMonitor/DiskSpaceAnalyzer.swift
+      - path: Sources/macOS/SystemMonitor/ProcessMetrics.swift
+      - path: Sources/macOS/SystemMonitor/ProcessSafety.swift
+      - path: Sources/macOS/SystemMonitor/ProcessTermination.swift
+      - path: Sources/macOS/Android/AndroidFileService.swift
+      - path: Sources/macOS/Android/AndroidBrowserModel.swift
+      - path: Sources/macOS/Android/AndroidFileExport.swift
       # Kullanım istatistiği deposu da aynı sebeple: framework değil,
       # kökü dışarıdan alabilen bir `actor` — testler gerçek Application
       # Support yerine geçici bir dizin veriyor.
       - path: Sources/macOS/Usage
+      # Yeni yardımcı araçların saf veri/komut mantığı gerçek kullanıcı
+      # kasasına, Keychain'e veya ağa dokunmadan test ediliyor.
+      - path: Sources/macOS/Remote/RemoteHost.swift
+      - path: Sources/macOS/Gmail/GmailModels.swift
+      - path: Sources/macOS/Wallet/WalletModels.swift
+      - path: Sources/macOS/Wallet/WalletStore.swift
+      - path: Sources/macOS/ImageConverter/ImageConverterService.swift
+      - path: Sources/macOS/Torrent/YouTubeDownloader.swift
+      - path: Sources/FinderMenu/NewDocument.swift
       # NetworkUsageAccumulator.swift `Sources/Shared` altında yaşıyor
       # (ağ ajanı hedefiyle de paylaşılıyor), o klasör zaten yukarıda dahil.
     dependencies:
       - target: GlassDoKit
+      - package: libwebp
+        product: libwebp
     info:
       path: Tests/GlassDoKitTests/Info.plist
       properties: {}

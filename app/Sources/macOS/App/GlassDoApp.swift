@@ -26,6 +26,8 @@ struct GlassDoApp: App {
         // Yapışkan notlar artık ana listenin kopyası; ayrı not döneminde
         // notlara yazılmış satırlar bir kez ana listeye taşınıyor.
         StickyNoteMerge.runIfNeeded(in: container.mainContext)
+        // Hızlı harcama girişi: her yerden ⌃⌥W.
+        WalletQuickAddController.shared.install()
     }
 
     var body: some Scene {
@@ -36,18 +38,24 @@ struct GlassDoApp: App {
                 container: container
             )
             .frame(minWidth: 780, minHeight: 480)
+            .font(.app(.bodyLarge))
             // Sistem denetimleri (anahtar, kaydırıcı, seçici) vurgu rengini
             // ortamdan alıyor; burada verilmezse macOS'un sistem mavisine
             // düşüyorlar (bkz. `Color.appAccent`).
             .tint(Color.appAccent)
         }
         .modelContainer(container)
+        // Başlık şeridi yok ama kapat/küçült/büyüt düğmeleri duruyor; sayfanın
+        // en üstündeki denetimler de tıklanabiliyor. `toolbarVisibility(.hidden)`
+        // düğmeleri de gizliyordu.
+        .windowStyle(.hiddenTitleBar)
         // Ayarlar artık ayrı bir pencere değil, bu pencerenin bir sayfası;
         // ⌘, da ona gidiyor (bkz. `SettingsCommands`).
         .commands { SettingsCommands() }
 
         MenuBarExtra("GlassDo", systemImage: "checklist") {
             MenuBarContentView(panelController: panelController, switcherController: switcherController)
+                .font(.app(.body))
         }
 
         // Tekil pencere: aynı `id` ile ikinci kez açılmaya çalışılırsa
@@ -56,6 +64,7 @@ struct GlassDoApp: App {
         Window(L10n.s("GlassDo Hakkında", "About GlassDo", "О GlassDo"), id: "about") {
             AboutGlassDoView()
                 .frame(minWidth: 600, idealWidth: 660, minHeight: 560, idealHeight: 720)
+                .font(.app(.bodyLarge))
                 .tint(Color.appAccent)
         }
         .windowResizability(.contentMinSize)
@@ -65,12 +74,14 @@ struct GlassDoApp: App {
         // yazdıklarını kaybettirirdi.
         Window(L10n.s("Notlar", "Notepad", "Заметки"), id: "notepad") {
             NotepadView()
+                .font(.app(.bodyLarge))
                 .tint(Color.appAccent)
         }
         .defaultSize(width: 760, height: 520)
 
         Window(L10n.s("Hata Bildir", "Report a Bug", "Сообщить об ошибке"), id: "bug-report") {
             BugReportView(panelController: panelController)
+                .font(.app(.bodyLarge))
                 .tint(Color.appAccent)
         }
         // Dialog gibi davranıyor: boyu içeriğe kilitli, kullanıcı
@@ -214,6 +225,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     /// de sayılmazsa "Bugün" yalnızca kullanıcının ekrana baktığı süreyi
     /// gösterirdi.
     func applicationDidFinishLaunching(_ notification: Notification) {
+        PhoneInternet.restore()
+        // Önceki beklenmedik kapanıştan kalan geçici SSH anahtarlarını temizle.
+        _ = RemoteSessions.shared
         windowObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main
         ) { notification in
@@ -268,6 +282,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     /// çaba: süreç bu isteğin ağ üzerinden tamamlanmasını beklemeden
     /// sonlanabilir; asıl doğruluk kaynağı bir sonraki açılıştaki senkron.)
     func applicationWillTerminate(_ notification: Notification) {
+        PhoneInternet.restore()
+        RemoteSessions.shared.closeAll()
         NetworkHistoryStore.shared.recordCurrentTraffic()
         NetworkHistoryStore.shared.flush()
 
@@ -321,6 +337,13 @@ private struct MenuBarContentView: View {
             Text(memoryLine)
 
             Divider()
+        }
+
+        // Hızlı harcama: Wallet Tracker'a yazan yüzen panel.
+        Button {
+            WalletQuickAddController.shared.show()
+        } label: {
+            Label(WL.quickMenu, systemImage: "wallet.bifold")
         }
 
         // Panel

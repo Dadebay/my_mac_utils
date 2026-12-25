@@ -271,7 +271,7 @@ enum SystemSampler {
         stats.chargePercent = number("CurrentCapacity") ?? 0
 
         // Sıcaklık santigradın yüzde biri cinsinden geliyor (3023 → 30,23 °C).
-        if let raw = number("Temperature") {
+        if let raw = number("Temperature") ?? batteryPackTemperature() {
             stats.temperature = Double(raw) / 100
         }
         // Gerilim milivolt.
@@ -286,7 +286,15 @@ enum SystemSampler {
         }
 
         stats.isAdapterConnected = flag("ExternalConnected")
-        stats.isCharging = flag("IsCharging")
+        // Zayıf adaptörde macOS batarya boşalırken de `IsCharging` bildiriyor;
+        // akımın yönü belirleyici.
+        stats.isCharging = flag("IsCharging") && stats.amperage >= 0
+        if stats.isAdapterConnected, let adapter = property("AdapterDetails") as? [String: Any] {
+            stats.charger = ChargerStats(
+                adapter: adapter,
+                telemetry: property("PowerTelemetryData") as? [String: Any]
+            )
+        }
 
         // Sistem hesaplayamadığında 0 ya da 65535 döner; ikisi de anlamsız.
         if let remaining = number("TimeRemaining"), remaining > 0, remaining < 60 * 24 {
@@ -294,6 +302,20 @@ enum SystemSampler {
         }
 
         return stats
+    }
+
+    /// Yeni Mac'lerde sıcaklık üst batarya girdisinden paket girdisine taşınmış.
+    /// Önce eski konumu okuruz; bu yalnızca üst girdide ölçüm yoksa çağrılır.
+    private static func batteryPackTemperature() -> Int? {
+        let service = IOServiceGetMatchingService(
+            kIOMainPortDefault, IOServiceMatching("AppleSmartBatteryPack")
+        )
+        guard service != IO_OBJECT_NULL else { return nil }
+        defer { IOObjectRelease(service) }
+        let data = IORegistryEntryCreateCFProperty(
+            service, "BatteryData" as CFString, kCFAllocatorDefault, 0
+        )?.takeRetainedValue() as? [String: Any]
+        return (data?["Temperature"] as? NSNumber)?.intValue
     }
 
     // MARK: - Makine

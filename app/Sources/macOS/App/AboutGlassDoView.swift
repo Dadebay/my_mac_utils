@@ -77,7 +77,7 @@ struct AboutGlassDoView: View {
     }
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: isEmbedded ? 22 : 30) {
+        VStack(alignment: .leading, spacing: 16) {
             hero
 
             if !AppLinks.all.isEmpty {
@@ -86,7 +86,7 @@ struct AboutGlassDoView: View {
 
             usageSection
         }
-        .padding(.horizontal, isEmbedded ? 0 : 30)
+        .padding(.horizontal, isEmbedded ? 0 : 24)
         .padding(.top, isEmbedded ? 0 : 28)
         .padding(.bottom, isEmbedded ? 0 : 24)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -117,13 +117,12 @@ struct AboutGlassDoView: View {
     // MARK: - Kimlik
 
     private var hero: some View {
-        VStack(spacing: 14) {
-            AppBrandMark(size: 116)
+        HStack(spacing: 16) {
+            AppBrandMark(size: 72)
 
-            VStack(spacing: 5) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text("GlassDo")
-                    .font(.app(size: 24, weight: .semibold))
-                    .kerning(-0.3)
+                    .font(.app(size: 22, weight: .semibold))
 
                 Text(L10n.s(
                     "Mac'inizin kenarında görevler ve sistem bilgisi",
@@ -132,23 +131,17 @@ struct AboutGlassDoView: View {
                 ))
                 .font(.app(.headline))
                 .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+
+                Text("\(versionString) · \(copyrightString)")
+                    .font(.app(.caption, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .padding(.top, 2)
             }
-
-            Text(versionString)
-                .font(.app(.body, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(Capsule().fill(Color.primary.opacity(0.06)))
-
-            Text(copyrightString)
-                .font(.app(.caption))
-                .foregroundStyle(.tertiary)
         }
-        .frame(maxWidth: .infinity)
+        .dashboardCard()
     }
 
     private var versionString: String {
@@ -191,13 +184,10 @@ struct AboutGlassDoView: View {
         VStack(alignment: .leading, spacing: 16) {
             usageHeader
 
-            Picker("", selection: $period) {
-                ForEach(UsagePeriod.allCases) { period in
-                    Text(period.title).tag(period)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            PillPicker(
+                label: L10n.s("Dönem", "Period", "Период"),
+                options: Array(UsagePeriod.allCases), selection: $period, fillsWidth: true
+            ) { $0.title }
 
             if !isLoaded {
                 Color.clear.frame(height: 160)
@@ -211,7 +201,7 @@ struct AboutGlassDoView: View {
                 // orada duruyor. Yalnızca "bu dönemde" boşsa (ör. son 7 gün)
                 // küçük bir not düşülüyor, koca bir boş ekrana geçilmiyor —
                 // kullanıcı zaten geçmişte bir şey yaptığını biliyor.
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 16) {
                     summaryCards
                     if periodSnapshot.isEmpty {
                         noActivityInPeriodNote
@@ -262,19 +252,19 @@ struct AboutGlassDoView: View {
     private var usageHeader: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(L10n.s("Kullanım", "Usage", "Использование"))
-                .font(.app(size: 19, weight: .semibold))
-                .kerning(-0.2)
+                .font(.app(size: 17, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
 
             Spacer(minLength: 8)
 
             if let last = allTimeSnapshot.lastUsedDate, let feature = allTimeSnapshot.lastUsedFeature {
                 Text(lastUsedSummary(feature: feature, date: last))
                     .font(.app(.body))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
         }
-        .accessibilityElement(children: .combine)
+        .padding(.top, 14)
     }
 
     private func lastUsedSummary(feature: UsageFeature, date: Date) -> String {
@@ -323,6 +313,7 @@ struct AboutGlassDoView: View {
                 detail: activeDaysDetail
             )
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// "6" tek başına bir şey söylemiyordu — altı gün neyin içinde? Dönemin
@@ -347,6 +338,7 @@ struct AboutGlassDoView: View {
                 .font(.app(.caption, weight: .medium))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+                .minimumScaleFactor(0.7)
 
             Text(value)
                 // Eşit genişlikli basamak burada yok: hizalanacak bir sütun
@@ -372,10 +364,7 @@ struct AboutGlassDoView: View {
             // Alt satırı olmayan kart da aynı boyda kalsın.
             .frame(height: 14, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 12)
-        .aboutCard()
+        .dashboardCard()
         .accessibilityElement(children: .combine)
     }
 
@@ -399,73 +388,67 @@ struct AboutGlassDoView: View {
         let peak = columns.map(\.total).max() ?? 0
         let showsWeekdays = columns.count <= 7
 
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(L10n.s(
-                    "Son \(columns.count) gün",
-                    "Last \(columns.count) days",
-                    "Последние \(columns.count) дн."
-                ))
-                .font(.app(.caption, weight: .medium))
-                .foregroundStyle(.secondary)
-
-                Spacer(minLength: 8)
-
-                if peak > 0 {
-                    Text(L10n.s("en yüksek \(peak)", "peak \(peak)", "пик \(peak)"))
-                        .font(.app(.caption))
-                        .monospacedDigit()
-                        .foregroundStyle(.tertiary)
-                }
-            }
-
-            // Çubuk satırı ile harf satırı ayrı: aradaki ince çizgi
-            // çubukların oturduğu taban. Tek bir HStack içinde harfler de
-            // olsaydı çizgi onların altına düşerdi.
-            HStack(alignment: .bottom, spacing: 2) {
-                ForEach(columns) { day in
-                    trendBar(day: day, peak: peak, isToday: day.id == columns.last?.id)
-                }
-            }
-            .frame(height: Self.trendBarHeight)
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(Color.primary.opacity(0.12))
-                    .frame(height: 1)
-            }
-
-            if showsWeekdays {
-                HStack(spacing: 2) {
+        return SettingsCard(
+            title: L10n.s(
+                "Son \(columns.count) gün",
+                "Last \(columns.count) days",
+                "Последние \(columns.count) дн."
+            ),
+            symbol: "chart.bar.fill",
+            trailing: peak == 0 ? nil : AnyView(
+                Text(L10n.s("en yüksek \(peak)", "peak \(peak)", "пик \(peak)"))
+                    .font(.app(.caption, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(height: 24)
+            )
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                // Çubuk satırı ile harf satırı ayrı: aradaki ince çizgi
+                // çubukların oturduğu taban. Tek bir HStack içinde harfler de
+                // olsaydı çizgi onların altına düşerdi.
+                HStack(alignment: .bottom, spacing: 2) {
                     ForEach(columns) { day in
-                        let isToday = day.id == columns.last?.id
-                        Text(Self.weekdayFormatter.string(from: day.day))
-                            .font(.app(.micro, weight: isToday ? .semibold : .medium))
-                            .foregroundStyle(isToday ? AnyShapeStyle(Color.appAccent) : AnyShapeStyle(.tertiary))
-                            .frame(maxWidth: .infinity)
+                        trendBar(day: day, peak: peak, isToday: day.id == columns.last?.id)
                     }
                 }
-            }
-
-            // Otuz günde her sütuna harf sığmıyor; iki uç tarih grafiğin
-            // hangi aralığı kapsadığını söylemeye yetiyor.
-            if !showsWeekdays, let first = columns.first {
-                HStack(spacing: 0) {
-                    Text(Self.shortDateFormatter.string(from: first.day))
-                    Spacer(minLength: 8)
-                    Text(L10n.s("bugün", "today", "сегодня"))
+                .frame(height: Self.trendBarHeight)
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.12))
+                        .frame(height: 1)
                 }
-                .font(.app(.micro, weight: .medium))
-                .foregroundStyle(.tertiary)
+
+                if showsWeekdays {
+                    HStack(spacing: 2) {
+                        ForEach(columns) { day in
+                            let isToday = day.id == columns.last?.id
+                            Text(Self.weekdayFormatter.string(from: day.day))
+                                .font(.app(.micro, weight: isToday ? .semibold : .medium))
+                                .foregroundStyle(isToday ? AnyShapeStyle(Color.appAccent) : AnyShapeStyle(.tertiary))
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+
+                // Otuz günde her sütuna harf sığmıyor; iki uç tarih grafiğin
+                // hangi aralığı kapsadığını söylemeye yetiyor.
+                if !showsWeekdays, let first = columns.first {
+                    HStack(spacing: 0) {
+                        Text(Self.shortDateFormatter.string(from: first.day))
+                        Spacer(minLength: 8)
+                        Text(L10n.s("bugün", "today", "сегодня"))
+                    }
+                    .font(.app(.micro, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 12)
-        .aboutCard()
     }
 
     /// Çubuk yüksekliğinin tavanı. Kartın içinde sabit: sütun sayısı
     /// değişse de (yedi ↔ otuz) kartın boyu oynamasın.
-    private static let trendBarHeight: CGFloat = 52
+    private static let trendBarHeight: CGFloat = 72
 
     private func trendBar(day: DayCount, peak: Int, isToday: Bool) -> some View {
         // Sıfır gün boş bir sütun: arkasında bir şey çizilmiyor. Önceki
@@ -524,29 +507,28 @@ struct AboutGlassDoView: View {
     private var widgetList: some View {
         let peak = periodSnapshot.features.map(\.count).max() ?? 0
 
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                sectionEyebrow(L10n.s("Widget'lar", "Widgets", "Виджеты"))
-                Spacer(minLength: 8)
+        return SettingsCard(
+            title: L10n.s("Widget'lar", "Widgets", "Виджеты"),
+            symbol: "square.grid.2x2.fill",
+            tint: SystemPalette.secondary,
+            trailing: AnyView(
                 Text(L10n.s("kullanım sayısı", "uses", "использований"))
-                    .font(.app(.caption))
-                    .foregroundStyle(.tertiary)
-            }
-
-            VStack(spacing: 0) {
-                ForEach(Array(periodSnapshot.features.enumerated()), id: \.element.id) { index, usage in
-                    if index > 0 {
-                        Divider().overlay(Color.primary.opacity(0.06))
-                    }
-                    UsageBarRow(
-                        usage: usage,
-                        period: periodSnapshot.period,
-                        peak: peak,
-                        reduceMotion: reduceMotion
-                    )
+                    .font(.app(.caption, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(height: 24)
+            )
+        ) {
+            ForEach(Array(periodSnapshot.features.enumerated()), id: \.element.id) { index, usage in
+                if index > 0 {
+                    Divider().overlay(Color.primary.opacity(0.06))
                 }
+                UsageBarRow(
+                    usage: usage,
+                    period: periodSnapshot.period,
+                    peak: peak,
+                    reduceMotion: reduceMotion
+                )
             }
-            .aboutCard()
         }
     }
 
@@ -687,7 +669,7 @@ private struct UsageBarRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: Layout.Radius.small, style: .continuous)
+            Circle()
                 .fill(usage.feature.tint.opacity(isUnused ? 0.07 : 0.16))
                 .frame(width: 24, height: 24)
                 .overlay {
@@ -738,8 +720,7 @@ private struct UsageBarRow: View {
                 .contentTransition(reduceMotion ? .identity : .numericText())
                 .frame(width: 30, alignment: .trailing)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 7)
+        .padding(.vertical, 8)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
             isUnused

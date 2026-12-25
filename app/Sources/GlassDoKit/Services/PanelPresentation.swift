@@ -18,6 +18,10 @@ public enum PanelContent: Hashable, Sendable {
     case volume
     /// Klavyeyi temizlerken tuşları geçici olarak kapatan araç.
     case keyboardClean
+    /// Aylık gider takibine hızlı harcama girişi (Wallet Tracker).
+    case wallet
+    /// Magnet / .torrent bağlantısı yapıştırıp indirme başlatma.
+    case torrent
 }
 
 public enum PanelPresentation {

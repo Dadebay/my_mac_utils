@@ -114,7 +114,6 @@ struct BugDiagnostics: Sendable {
     var appVersion: String
     var appBuild: String
     var isSandboxed: Bool
-    var isPro: Bool
     var osVersion: String
     var deviceModel: String
     var architecture: String
@@ -138,7 +137,6 @@ struct BugDiagnostics: Sendable {
             appVersion: info?["CFBundleShortVersionString"] as? String ?? "unknown",
             appBuild: info?["CFBundleVersion"] as? String ?? "unknown",
             isSandboxed: ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil,
-            isPro: ProStore.shared.isPro,
             osVersion: ProcessInfo.processInfo.operatingSystemVersionString,
             deviceModel: Self.sysctlString("hw.model"),
             architecture: Self.sysctlString("hw.machine"),
@@ -172,7 +170,6 @@ struct BugDiagnostics: Sendable {
                 "version": appVersion,
                 "build": appBuild,
                 "sandboxed": isSandboxed,
-                "isPro": isPro,
             ],
             "system": [
                 "osVersion": osVersion,
@@ -202,7 +199,7 @@ struct BugDiagnostics: Sendable {
     /// söylemiyor.
     var humanReadableSummary: [String] {
         [
-            "GlassDo \(appVersion) (\(appBuild))\(isSandboxed ? " · sandbox" : "")\(isPro ? " · Pro" : "")",
+            "GlassDo \(appVersion) (\(appBuild))\(isSandboxed ? " · sandbox" : "")",
             "\(osVersion) · \(deviceModel) · \(architecture)",
             "\(cpuCores) \(L10n.s("çekirdek", "cores", "ядер")) · \(String(format: "%.1f", memoryGB)) GB · \(screens.joined(separator: ", "))",
             "\(locale) · \(region)",

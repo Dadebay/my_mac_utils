@@ -1,3 +1,4 @@
+import AppKit
 import GlassDoKit
 import SwiftUI
 
@@ -25,6 +26,7 @@ struct DesktopWidgetView: View {
 
     var body: some View {
         card
+            .font(.app(.body))
             .padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background {
@@ -33,6 +35,12 @@ struct DesktopWidgetView: View {
             }
             .overlay {
                 shape.strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6)
+            }
+            .overlay(alignment: .topLeading) {
+                DesktopWidgetDragHandle()
+                    .frame(height: 34)
+                    .padding(.trailing, 40)
+                    .help(L10n.s("Tut ve taşı", "Drag to move", "Перетащить"))
             }
             .overlay(alignment: .topTrailing) {
                 if isHovering {
@@ -85,7 +93,6 @@ struct DesktopWidgetView: View {
             NetworkCard(
                 // Hız testi widget'ta yok: gerçek trafik harcayan bir
                 // eylemin masaüstünde tek tıkla durması istenmez.
-                showsSpeedTest: false,
                 network: controller.network,
                 reduceMotion: reduceMotion
             )
@@ -114,5 +121,17 @@ struct DesktopWidgetView: View {
                 animation: animation
             )
         }
+    }
+}
+
+/// SwiftUI kart içeriği arka plan sürüklemesini yutabilir. Başlık şeridi
+/// AppKit'in gerçek pencere sürüklemesini kullanır; kapat düğmesi dışarıda kalır.
+private struct DesktopWidgetDragHandle: NSViewRepresentable {
+    func makeNSView(context: Context) -> HandleView { HandleView() }
+    func updateNSView(_ view: HandleView, context: Context) {}
+
+    final class HandleView: NSView {
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
     }
 }

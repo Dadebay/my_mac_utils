@@ -1,147 +1,173 @@
+import AppKit
 import AudioToolbox
 import CoreAudio
-import Darwin
-import Foundation
+import GlassDoKit
 
 /// Uygulama başına **gerçek** ses seviyesi kontrolü.
 ///
 /// macOS'un normal ses sistemi bunu desteklemiyor — ama macOS 14.2+'ın
-/// Core Audio **process tap** API'si (genel, dokümante edilmiş; özel/gizli
-/// bir API değil) bunu mümkün kılıyor:
+/// Core Audio **process tap** API'si (genel, dokümante edilmiş) bunu mümkün
+/// kılıyor:
 ///
-/// 1. `CATapDescription` + `AudioHardwareCreateProcessTap` ile bir sürecin
-///    sesi "yakalanır" ve `muteBehavior = .muted` ile **doğrudan çıkışa
-///    gitmesi engellenir** — uygulama artık sisteme kendi başına ses
-///    veremiyor, sesi yalnızca bizim tap'imizden okunabiliyor.
+/// 1. `CATapDescription` + `AudioHardwareCreateProcessTap` ile uygulamanın
+///    sesi "yakalanır" ve doğrudan çıkışa gitmesi engellenir.
 /// 2. Tek bir "aggregate device" hem bu tap'i (giriş tarafı) hem gerçek
-///    çıkış cihazını (`kAudioAggregateDeviceMainSubDeviceKey`) taşıyor —
-///    bu sayede aynı IOProc geri çağrısında hem yakalanan örnekleri
-///    okuyup hem gerçek hoparlöre yazabiliyoruz. Ayrı bir oynatma motoru
-///    (AVAudioEngine vb.) gerekmiyor: örnekler kazançla çarpılıp doğrudan
-///    çıkış tamponuna kopyalanıyor.
+///    çıkış cihazını taşıyor — aynı IOProc geri çağrısında yakalanan
+///    örnekler kazançla çarpılıp doğrudan hoparlöre yazılıyor.
 ///
-/// Varsayılan (%100) seviyedeki bir uygulama için hiçbir tap kurulmuyor —
-/// kullanıcı kaydırıcıyı gerçekten oynatana kadar sıfır ek yük ve sıfır
-/// ses gecikmesi riski.
+/// Kimse sessiz kalmasın diye:
+/// - %100'deki uygulamaya hiçbir tap kurulmuyor.
+/// - Tap ve aygıt "private": GlassDo çökse bile coreaudiod ikisini siliyor.
+/// - Kısılan uygulama `.mutedWhenTapped`: biz okumayı bırakırsak sesi kendi
+///   yoluna döner. Tam sessizlik (`.muted`) yalnızca kullanıcı istediyse.
+/// - İzin yokken API hata vermiyor, **sıfır** örnek veriyor; o yüzden izin
+///   doğrulanmadan hiçbir uygulamaya dokunulmuyor.
 @MainActor
 @Observable
 final class PerAppVolumeController {
     static let shared = PerAppVolumeController()
 
-    /// pid → 0…1 kazanç. Oturumu olmayan (%100'de kalan) uygulamalar
-    /// burada hiç görünmez.
-    private(set) var volumes: [pid_t: Double] = [:]
-    private var sessions: [pid_t: TapSession] = [:]
+    /// Kendi geçici aygıtlarımız aygıt menüsünde görünmesin diye.
+    nonisolated static let deviceUIDPrefix = "com.dadebay.GlassDo.volume."
+
+    enum Problem { case permission, failed }
+
+    private struct Level: Equatable {
+        var volume = 1.0
+        var muted = false
+        var gain: Double { muted ? 0 : volume }
+    }
+
+    /// Uygulama yolu → seviye. %100'de ve sesi açık olan uygulamalar burada görünmez.
+    private var levels: [String: Level] = [:]
+    private(set) var problem: Problem?
+    @ObservationIgnored private var sessions: [String: TapSession] = [:]
+    @ObservationIgnored private var isMonitoring = false
+    /// İzin penceresi açıkken istenen son seviye.
+    @ObservationIgnored private var pending: (id: String, level: Level)?
 
     private init() {}
 
-    func volume(for pid: pid_t) -> Double {
-        volumes[pid] ?? 1.0
+    func volume(for id: String) -> Double { levels[id]?.volume ?? 1 }
+    func isMuted(_ id: String) -> Bool { levels[id]?.muted ?? false }
+    func isAdjusted(_ id: String) -> Bool { levels[id] != nil }
+
+    /// Sürgü oynatmak sesi de açar: kullanıcının niyeti sesi duymak.
+    func setVolume(_ value: Double, for id: String) {
+        apply(Level(volume: AppVolume.normalized(value)), to: id)
     }
 
-    func isControlled(_ pid: pid_t) -> Bool {
-        sessions[pid] != nil
+    func setMuted(_ muted: Bool, for id: String) {
+        apply(Level(volume: volume(for: id), muted: muted), to: id)
     }
 
-    /// Kaydırıcı her hareket ettiğinde çağrılır. Oturum zaten açıksa yalnız
-    /// kazanç değişir (ucuz); değilse ilk kez %100'ün altına inildiğinde
-    /// tap + aggregate device kurulur.
-    func setVolume(_ value: Double, for app: AudioPlayingApp) {
-        let clamped = min(max(value, 0), 1)
-        volumes[app.id] = clamped
+    func resetVolume(for id: String) { apply(Level(), to: id) }
 
-        if let session = sessions[app.id] {
-            session.gain.value = Float(clamped)
-            // Tam %100'e dönünce oturumu tamamen kapatıyoruz: sürekli bir
-            // tap açık tutmak yerine sesin doğrudan yola dönmesi daha
-            // güvenilir (format uyuşmazlığı, cihaz değişimi gibi uç
-            // durumlarda hiçbir şeyin sessiz kalmaması garanti olur).
-            if clamped >= 0.999 {
-                teardown(app.id)
-                volumes[app.id] = nil
+    /// Panel açıldığında: izin bu arada Sistem Ayarları'ndan verilmiş olabilir.
+    func refreshProblem() {
+        if problem == .permission, AudioCapturePermission.isGranted { problem = nil }
+    }
+
+    func openPermissionSettings() {
+        guard let url = URL(
+            string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture"
+        ) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    private func apply(_ level: Level, to id: String) {
+        guard level != levels[id, default: Level()] else { return }
+        if level != Level(), !AudioCapturePermission.isGranted {
+            requestPermission(thenApply: level, to: id)
+            return
+        }
+        problem = nil
+        levels[id] = level == Level() ? nil : level
+        AudioDeviceController.shared.refreshPlayingApps()
+        updateMonitoring()
+    }
+
+    private func requestPermission(thenApply level: Level, to id: String) {
+        let isAsking = pending != nil
+        pending = (id, level)
+        guard !isAsking else { return }
+        AudioCapturePermission.request { [weak self] granted in
+            guard let self, let pending = self.pending else { return }
+            self.pending = nil
+            if granted, AudioCapturePermission.isGranted {
+                self.apply(pending.level, to: pending.id)
+            } else {
+                self.problem = .permission
             }
-            return
-        }
-
-        guard clamped < 0.999 else { return }
-        startSession(for: app, initialGain: Float(clamped))
-    }
-
-    func resetVolume(for pid: pid_t) {
-        volumes[pid] = nil
-        teardown(pid)
-    }
-
-    /// Bir uygulama kapandığında (artık `playingApps` listesinde değilse)
-    /// kalıntı oturumunu temizler.
-    func pruneSessions(activePIDs: Set<pid_t>) {
-        for pid in sessions.keys where !activePIDs.contains(pid) {
-            teardown(pid)
-            volumes[pid] = nil
         }
     }
 
-    // MARK: - Oturum kurulumu
-
-    private func startSession(for app: AudioPlayingApp, initialGain: Float) {
-        guard let outputUID = Self.defaultOutputDeviceUID() else { return }
-
-        let description = CATapDescription(stereoMixdownOfProcesses: [app.processObjectID])
-        description.muteBehavior = .muted
-        // `privateTap` yeni SDK'da `isPrivate` olarak yeniden adlandırıldı.
-        description.isPrivate = true
-        description.name = "GlassDo — \(app.name)"
-
-        var tapID = AudioObjectID(0)
-        guard AudioHardwareCreateProcessTap(description, &tapID) == noErr, tapID != 0 else {
-            volumes[app.id] = nil
-            return
+    /// Ayarlı bir uygulama varken panel kapalı olsa da dinlemeye devam:
+    /// çıkış aygıtı değişebilir, uygulama yeniden çalmaya başlayabilir.
+    private func updateMonitoring() {
+        guard isMonitoring != !levels.isEmpty else { return }
+        isMonitoring.toggle()
+        if isMonitoring {
+            AudioDeviceController.shared.start()
+        } else {
+            AudioDeviceController.shared.stop()
         }
-
-        guard let tapUID = Self.stringProperty(tapID, kAudioTapPropertyUID) else {
-            AudioHardwareDestroyProcessTap(tapID)
-            volumes[app.id] = nil
-            return
-        }
-
-        let aggregateDescription: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "GlassDo Volume — \(app.name)",
-            kAudioAggregateDeviceUIDKey: UUID().uuidString,
-            kAudioAggregateDeviceIsPrivateKey: true,
-            kAudioAggregateDeviceTapAutoStartKey: true,
-            kAudioAggregateDeviceMainSubDeviceKey: outputUID,
-            kAudioAggregateDeviceSubDeviceListKey: [
-                [kAudioSubDeviceUIDKey: outputUID]
-            ],
-            kAudioAggregateDeviceTapListKey: [
-                [kAudioSubTapUIDKey: tapUID]
-            ],
-        ]
-
-        var aggregateID = AudioObjectID(0)
-        guard AudioHardwareCreateAggregateDevice(aggregateDescription as CFDictionary, &aggregateID) == noErr,
-              aggregateID != 0
-        else {
-            AudioHardwareDestroyProcessTap(tapID)
-            volumes[app.id] = nil
-            return
-        }
-
-        let session = TapSession(tapID: tapID, aggregateID: aggregateID)
-        session.gain.value = initialGain
-
-        guard session.start() else {
-            session.teardown()
-            volumes[app.id] = nil
-            return
-        }
-
-        sessions[app.id] = session
     }
 
-    private func teardown(_ pid: pid_t) {
-        sessions[pid]?.teardown()
-        sessions[pid] = nil
+    /// Oturumları güncel duruma eşitler: hangi süreçler, hangi çıkış aygıtı,
+    /// kim çalıyor. `AudioDeviceController` her değişiklikte çağırıyor.
+    func reconcile(with apps: [AudioPlayingApp]) {
+        guard !levels.isEmpty || !sessions.isEmpty else { return }
+
+        let present = Set(apps.map(\.id))
+        for id in levels.keys where !present.contains(id)
+            && !NSWorkspace.shared.runningApplications.contains(where: { $0.bundleURL?.path == id }) {
+            levels[id] = nil
+        }
+        // İzin sonradan geri alındıysa tap yalnızca sessizlik üretir.
+        if !levels.isEmpty, !AudioCapturePermission.isGranted {
+            levels.removeAll()
+            problem = .permission
+        }
+
+        let running = Dictionary(apps.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for id in sessions.keys where levels[id] == nil || running[id] == nil {
+            sessions.removeValue(forKey: id)?.teardown()
+        }
+
+        let outputUID = Self.defaultOutputDeviceUID()
+        var hasFailure = false
+        for (id, level) in levels {
+            guard let app = running[id], let outputUID else { continue }
+            let config = TapSession.Config(
+                processes: app.processObjectIDs, outputUID: outputUID, isSilent: level.gain == 0
+            )
+            let old = sessions[id]
+            var session = old?.config == config ? old : TapSession(config: config, name: app.name)
+            session?.gain.value = Float(level.gain)
+            // Çalmayan uygulama için ses döngüsü durur: boşuna dönmesi Mac'in
+            // uyumasını engellerdi.
+            if let current = session, !current.setRunning(app.isPlaying && !config.isSilent) {
+                current.teardown()
+                session = nil
+            }
+            // Yenisi devraldıktan sonra: arada uygulama tam sesle bağırmasın.
+            if let old, old !== session { old.teardown() }
+            sessions[id] = session
+            // Seviye silinmiyor: aygıt geçişi sırasında kurulum bir an
+            // başarısız olabilir, sonraki eşitleme yeniden dener.
+            if session == nil { hasFailure = true }
+        }
+        if hasFailure {
+            problem = .failed
+        } else if problem == .failed {
+            problem = nil
+        }
+        // Çağrı zinciri `start()`/`stop()` içinden gelebiliyor; abonelik
+        // sayacı onun ortasında değişmesin.
+        if isMonitoring, levels.isEmpty {
+            _Concurrency.Task { self.updateMonitoring() }
+        }
     }
 
     // MARK: - CoreAudio yardımcıları
@@ -157,83 +183,178 @@ final class PerAppVolumeController {
         guard AudioObjectGetPropertyData(
             AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device
         ) == noErr, device != 0 else { return nil }
-        return stringProperty(device, kAudioDevicePropertyDeviceUID)
-    }
 
-    fileprivate static func stringProperty(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {
-        var address = AudioObjectPropertyAddress(
-            mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain
-        )
-        var size = UInt32(MemoryLayout<CFString?>.size)
+        address.mSelector = kAudioDevicePropertyDeviceUID
+        size = UInt32(MemoryLayout<CFString?>.size)
         var value: Unmanaged<CFString>?
-        guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr,
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr,
               let value
         else { return nil }
         return value.takeRetainedValue() as String
     }
 }
 
-// MARK: - Ses parçacığı oturumu
+// MARK: - İzin
 
-/// Tek bir sürecin tap + aggregate device + IOProc oturumu.
-///
-/// `gain` gerçek zamanlı ses parçacığından (audio thread) okunuyor — Swift
-/// eşzamanlılık modelinin tamamen dışında, `os_unfair_lock` ile korunan
-/// düz bir kutu üzerinden. IOProc bir `@convention(c)` geri çağrısı olduğu
-/// için `MainActor`'a hiç uğramıyor: `WindowSwitcherController`'daki
-/// `CGEventTap` köprüsüyle aynı gerekçe, ama burada gerçek zamanlı ses
-/// kısıtı ekleniyor — kilit, aktör sıçraması değil.
-private final class TapSession {
-    let tapID: AudioObjectID
-    let aggregateID: AudioObjectID
-    let gain = GainBox()
-    private var ioProcID: AudioDeviceIOProcID?
+/// "Yalnızca Sistem Sesi Kaydı" izni. Durumunu okuyan genel bir API yok;
+/// TCC çağrıları `dlsym` ile çözülüyor. Bulunamazlarsa izin yok sayılıyor:
+/// özellik çalışmaz ama hiçbir uygulama da yanlışlıkla susmaz.
+private enum AudioCapturePermission {
+    private typealias Preflight = @convention(c) (CFString, CFDictionary?) -> Int
+    private typealias Request = @convention(c) (
+        CFString, CFDictionary?, @escaping @convention(block) @Sendable (Bool) -> Void
+    ) -> Void
 
-    init(tapID: AudioObjectID, aggregateID: AudioObjectID) {
-        self.tapID = tapID
-        self.aggregateID = aggregateID
+    private static var service: CFString { "kTCCServiceAudioCapture" as CFString }
+
+    private static func symbol(_ name: String) -> UnsafeMutableRawPointer? {
+        dlopen("/System/Library/PrivateFrameworks/TCC.framework/TCC", RTLD_LAZY).flatMap { dlsym($0, name) }
     }
 
-    func start() -> Bool {
-        let selfPtr = Unmanaged.passUnretained(self).toOpaque()
-        var procID: AudioDeviceIOProcID?
-        guard AudioDeviceCreateIOProcID(aggregateID, perAppVolumeIOProc, selfPtr, &procID) == noErr,
-              let procID
+    static var isGranted: Bool {
+        guard let pointer = symbol("TCCAccessPreflight") else { return false }
+        return unsafeBitCast(pointer, to: Preflight.self)(service, nil) == 0
+    }
+
+    static func request(_ completion: @escaping @MainActor @Sendable (Bool) -> Void) {
+        let finish: @Sendable (Bool) -> Void = { granted in
+            _Concurrency.Task { @MainActor in completion(granted) }
+        }
+        guard let pointer = symbol("TCCAccessRequest") else { return finish(false) }
+        unsafeBitCast(pointer, to: Request.self)(service, nil, finish)
+    }
+}
+
+// MARK: - Ses parçacığı oturumu
+
+/// Tek bir uygulamanın tap + aggregate device + IOProc oturumu.
+///
+/// `gain` gerçek zamanlı ses parçacığından okunuyor — `os_unfair_lock` ile
+/// korunan düz bir kutu üzerinden. IOProc bir `@convention(c)` geri çağrısı
+/// olduğu için `MainActor`'a hiç uğramıyor.
+private final class TapSession {
+    struct Config: Equatable {
+        let processes: [AudioObjectID]
+        let outputUID: String
+        let isSilent: Bool
+    }
+
+    let config: Config
+    let gain = GainBox()
+    private var tapID = AudioObjectID(0)
+    private var aggregateID = AudioObjectID(0)
+    private var ioProcID: AudioDeviceIOProcID?
+    private var isRunning = false
+    /// Yalnızca ses parçacığı dokunuyor: önceki tamponun kazancı.
+    private var renderedGain: Float?
+
+    init?(config: Config, name: String) {
+        self.config = config
+
+        // shortcut: stereo karışım varsayılan çıkışa gider; başka aygıta çalan ya da çok kanallı uygulama gerekirse aygıta özel tap, her kanalı ayrı akış olan kartlar için çoklu akış yazımı eklenmeli
+        let description = CATapDescription(stereoMixdownOfProcesses: config.processes)
+        description.muteBehavior = config.isSilent ? .muted : .mutedWhenTapped
+        description.isPrivate = true
+        description.name = "GlassDo — \(name)"
+        guard AudioHardwareCreateProcessTap(description, &tapID) == noErr, tapID != 0 else { return nil }
+        // Tam sessizlikte okunacak bir şey yok; tap tek başına yeter.
+        guard !config.isSilent else { return }
+
+        let aggregate: [String: Any] = [
+            kAudioAggregateDeviceNameKey: "GlassDo — \(name)",
+            kAudioAggregateDeviceUIDKey: PerAppVolumeController.deviceUIDPrefix + UUID().uuidString,
+            kAudioAggregateDeviceIsPrivateKey: true,
+            kAudioAggregateDeviceTapAutoStartKey: true,
+            kAudioAggregateDeviceMainSubDeviceKey: config.outputUID,
+            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: config.outputUID]],
+            kAudioAggregateDeviceTapListKey: [[
+                kAudioSubTapUIDKey: description.uuid.uuidString,
+                kAudioSubTapDriftCompensationKey: true,
+            ]],
+        ]
+        guard AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &aggregateID) == noErr,
+              aggregateID != 0,
+              AudioDeviceCreateIOProcID(
+                  aggregateID, perAppVolumeIOProc, Unmanaged.passUnretained(self).toOpaque(), &ioProcID
+              ) == noErr,
+              let ioProcID, Self.disableDeviceInputs(aggregateID, ioProcID)
+        else {
+            teardown()
+            return nil
+        }
+    }
+
+    /// Mikrofonlu kulaklıkta aygıtın kendi girişi de aggregate'e geliyor.
+    /// Kapatılmazsa mikrofon açılır (ve izin ister). Tap hep son akış.
+    private static func disableDeviceInputs(_ device: AudioObjectID, _ proc: AudioDeviceIOProcID) -> Bool {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyIOProcStreamUsage,
+            mScope: kAudioObjectPropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size) == noErr,
+              Int(size) >= MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mStreamIsOn)!
         else { return false }
 
-        guard AudioDeviceStart(aggregateID, procID) == noErr else {
-            AudioDeviceDestroyIOProcID(aggregateID, procID)
-            return false
-        }
+        let buffer = UnsafeMutableRawPointer.allocate(
+            byteCount: Int(size), alignment: MemoryLayout<AudioHardwareIOProcStreamUsage>.alignment
+        )
+        defer { buffer.deallocate() }
+        buffer.storeBytes(of: unsafeBitCast(proc, to: UnsafeMutableRawPointer.self), as: UnsafeMutableRawPointer.self)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, buffer) == noErr else { return false }
 
-        ioProcID = procID
+        let count = Int(buffer.load(
+            fromByteOffset: MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mNumberStreams)!, as: UInt32.self
+        ))
+        guard count > 0 else { return false }
+        guard count > 1 else { return true }
+        let flags = MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mStreamIsOn)!
+        for index in 0..<(count - 1) {
+            buffer.storeBytes(of: 0, toByteOffset: flags + index * MemoryLayout<UInt32>.size, as: UInt32.self)
+        }
+        return AudioObjectSetPropertyData(device, &address, 0, nil, size, buffer) == noErr
+    }
+
+    /// Yalnızca başlatma başarısızsa `false`.
+    func setRunning(_ running: Bool) -> Bool {
+        guard running != isRunning, let ioProcID else { return true }
+        if running {
+            guard AudioDeviceStart(aggregateID, ioProcID) == noErr else { return false }
+        } else {
+            AudioDeviceStop(aggregateID, ioProcID)
+        }
+        isRunning = running
         return true
     }
 
-    /// Yakalanan örnekleri kazançla çarpıp çıkış tamponuna kopyalar.
-    /// Gerçek zamanlı yol: bellek ayırmıyor, kilitlenmiyor (gain okuması
-    /// hariç — o da `os_unfair_lock` ile öngörülebilir sürede).
+    /// Yakalanan örnekleri kazançla çarpıp ilk çıkış akışına yazar.
     func render(input: UnsafePointer<AudioBufferList>, output: UnsafeMutablePointer<AudioBufferList>) {
-        let g = gain.value
-        let inList = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
-        let outList = UnsafeMutableAudioBufferListPointer(output)
+        let target = gain.value
+        let start = renderedGain ?? target
+        renderedGain = target
 
-        for index in 0..<outList.count {
-            let outBuffer = outList[index]
-            guard let outData = outBuffer.mData else { continue }
-            let frameCount = Int(outBuffer.mDataByteSize) / MemoryLayout<Float32>.size
-            let outPtr = outData.assumingMemoryBound(to: Float32.self)
-
-            if index < inList.count, let inData = inList[index].mData {
-                let inPtr = inData.assumingMemoryBound(to: Float32.self)
-                let inFrameCount = Int(inList[index].mDataByteSize) / MemoryLayout<Float32>.size
-                let n = min(frameCount, inFrameCount)
-                for i in 0..<n { outPtr[i] = inPtr[i] * g }
-                for i in n..<frameCount { outPtr[i] = 0 }
-            } else {
-                for i in 0..<frameCount { outPtr[i] = 0 }
-            }
+        let outputs = UnsafeMutableAudioBufferListPointer(output)
+        for buffer in outputs {
+            if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) }
         }
+        let inputs = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
+        guard let source = inputs.last, let sourceData = source.mData, source.mNumberChannels > 0,
+              let destination = outputs.first, let destinationData = destination.mData,
+              destination.mNumberChannels > 0
+        else { return }
+
+        let inputChannels = Int(source.mNumberChannels)
+        let outputChannels = Int(destination.mNumberChannels)
+        AppVolume.render(
+            input: sourceData.assumingMemoryBound(to: Float.self),
+            inputChannels: inputChannels,
+            inputFrames: Int(source.mDataByteSize) / MemoryLayout<Float>.size / inputChannels,
+            output: destinationData.assumingMemoryBound(to: Float.self),
+            outputChannels: outputChannels,
+            outputFrames: Int(destination.mDataByteSize) / MemoryLayout<Float>.size / outputChannels,
+            from: start, to: target
+        )
     }
 
     func teardown() {
@@ -242,8 +363,10 @@ private final class TapSession {
             AudioDeviceDestroyIOProcID(aggregateID, ioProcID)
         }
         ioProcID = nil
-        AudioHardwareDestroyAggregateDevice(aggregateID)
-        AudioHardwareDestroyProcessTap(tapID)
+        if aggregateID != 0 { AudioHardwareDestroyAggregateDevice(aggregateID) }
+        aggregateID = 0
+        if tapID != 0 { AudioHardwareDestroyProcessTap(tapID) }
+        tapID = 0
     }
 }
 

@@ -44,9 +44,8 @@ final class WindowSwitcherController {
     private(set) var windows: [SwitcherWindowInfo] = []
     private(set) var selectedIndex = 0
 
-    /// Pencere küçültülünce ekranda çizilmediği için yakalanamıyor — son
-    /// başarılı görüntüsü burada saklanıp kartta o gösteriliyor.
-    /// Anahtar için bkz. `cacheKey(pid:title:)`.
+    /// Açık pencerelerin son görüntüsünü sonraki çağrıda hemen göstermek
+    /// için saklar. Küçültülmüş kartlar her zaman uygulama ikonunu kullanır.
     private var thumbnailCache: [String: NSImage] = SwitcherThumbnailStore.loadAll()
 
     private var eventTap: CFMachPort?
@@ -54,6 +53,8 @@ final class WindowSwitcherController {
     private var overlayPanel: SwitcherOverlayPanel?
     private var activationObserver: (any NSObjectProtocol)?
     private var otherAppActivationObserver: (any NSObjectProtocol)?
+    /// Dock önizlemesi aynı izinleri, pencere listesini ve öne getirmeyi kullanıyor.
+    @ObservationIgnored private lazy var dockPreview = DockPreviewController(switcher: self)
     /// Bindirim açıkken dışarıya yapılan tıklamaları dinler — bkz. `hide`.
     private var outsideClickMonitor: Any?
 
@@ -141,6 +142,7 @@ final class WindowSwitcherController {
         // çalışmıyor, yeniden başlatmam mı gerekiyor" durumunu ortadan
         // kaldırıyor.
         installActivationObserverIfNeeded()
+        dockPreview.refresh()
         guard hasAccessibilityPermission, eventTap == nil else { return }
         startEventTap()
     }
@@ -188,8 +190,17 @@ final class WindowSwitcherController {
         NSWorkspace.shared.open(url)
     }
 
+    /// Açık pencere önizlemelerini etkinleştirmek için doğru gizlilik bölümü.
+    func openScreenRecordingSettings() {
+        guard let url = URL(
+            string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+        ) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
     /// Uygulama öne geldiğinde: izin varsa ve yakalayıcı yoksa kur.
     func retryEventTapIfNeeded() {
+        dockPreview.refresh()
         guard eventTap == nil, hasAccessibilityPermission else { return }
         startEventTap()
     }
@@ -220,6 +231,16 @@ final class WindowSwitcherController {
             CGRequestScreenCaptureAccess()
         }
         startIfAuthorized()
+    }
+
+    /// Ayarlar'daki Dock önizlemesi anahtarı değişince çağrılır. Açarken izin
+    /// eksikse pencere değiştiricinin izin akışı başlar.
+    func dockPreviewSettingChanged(isEnabled: Bool) {
+        if isEnabled, !hasAccessibilityPermission || !hasScreenRecordingPermission {
+            requestPermissionsAndStart(userInitiated: true)
+        } else {
+            dockPreview.refresh()
+        }
     }
 
     // MARK: - Global tuş yakalama
@@ -664,7 +685,11 @@ final class WindowSwitcherController {
 
     /// Sarı düğme — pencereyi simge durumuna küçültür.
     func minimizeWindow(_ window: SwitcherWindowInfo) {
-        performWindowButtonAction(window, attribute: kAXMinimizeButtonAttribute as String)
+        guard performWindowButtonAction(window, attribute: kAXMinimizeButtonAttribute as String) else { return }
+        guard let index = windows.firstIndex(where: { $0.id == window.id }) else { return }
+        windows[index].isMinimized = true
+        windows[index].thumbnail = nil
+        updateOverlay()
     }
 
     /// Yeşil düğme — pencereyi büyütür / eski boyutuna döndürür.
@@ -695,15 +720,21 @@ final class WindowSwitcherController {
         guard AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsRef) == .success,
               let axWindows = windowsRef as? [AXUIElement] else { return nil }
 
-        if let frame, let byFrame = axWindows.first(where: { axFrame($0)?.approximatelyEquals(frame) == true }) {
-            return (appElement, byFrame)
-        }
-
-        if let byTitle = axWindows.first(where: { element in
+        func hasTitle(_ element: AXUIElement) -> Bool {
             var titleRef: CFTypeRef?
             AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &titleRef)
             return (titleRef as? String) == title
-        }) {
+        }
+
+        // Ekranı kaplayan iki pencerenin çerçevesi aynı; onları başlık ayırıyor.
+        if let frame {
+            let byFrame = axWindows.filter { axFrame($0)?.approximatelyEquals(frame) == true }
+            if let match = byFrame.first(where: hasTitle) ?? byFrame.first {
+                return (appElement, match)
+            }
+        }
+
+        if let byTitle = axWindows.first(where: hasTitle) {
             return (appElement, byTitle)
         }
 
@@ -716,7 +747,7 @@ final class WindowSwitcherController {
         return (appElement, only)
     }
 
-    private func axFrame(_ element: AXUIElement) -> CGRect? {
+    func axFrame(_ element: AXUIElement) -> CGRect? {
         var positionRef: CFTypeRef?
         var sizeRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &positionRef) == .success,
@@ -731,22 +762,19 @@ final class WindowSwitcherController {
 
     /// Pencerenin trafik ışığı düğmelerinden birini (küçült/büyüt) AX
     /// üzerinden bulup basar — gerçek düğmeye tıklamışız gibi davranır.
-    private func performWindowButtonAction(_ window: SwitcherWindowInfo, attribute: String) {
-        guard let (_, target) = findAXWindow(pid: window.pid, title: window.windowTitle, frame: window.frame) else { return }
+    @discardableResult
+    private func performWindowButtonAction(_ window: SwitcherWindowInfo, attribute: String) -> Bool {
+        guard let (_, target) = findAXWindow(pid: window.pid, title: window.windowTitle, frame: window.frame) else { return false }
         var buttonRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(target, attribute as CFString, &buttonRef) == .success,
-              let buttonRef else { return }
-        AXUIElementPerformAction((buttonRef as! AXUIElement), kAXPressAction as CFString)
+              let buttonRef else { return false }
+        return AXUIElementPerformAction((buttonRef as! AXUIElement), kAXPressAction as CFString) == .success
     }
 
     // MARK: - Pencere listesi + küçük resim yakalama
 
-    /// Küçük resim önbelleğinin anahtarı. `CGWindowID` kullanılamıyor çünkü
-    /// küçültülmüş pencereler Erişilebilirlik API'sinden geliyor ve orada
-    /// pencere kimliği yok.
-    ///
-    /// Süreç kimliği de kullanılamıyor: her açılışta değişiyor, yani diske
-    /// yazılan görüntü bir sonraki oturumda hiçbir pencereyle eşleşmezdi.
+    /// Küçük resim önbelleğinin anahtarı. `CGWindowID` ve süreç kimliği
+    /// yeniden başlatmada değişir; görüntü sonraki oturumda da bulunabilsin.
     /// Paket kimliği oturumlar arası sabit; onunla pencere başlığının
     /// birleşimi yeterince ayırt edici.
     private static func cacheKey(pid: pid_t, title: String) -> String {
@@ -765,6 +793,8 @@ final class WindowSwitcherController {
     /// `AXStandardWindow` olarak ayırıyor.
     private func standardWindowFrames(ofPID pid: pid_t) -> [CGRect] {
         let appElement = AXUIElementCreateApplication(pid)
+        // Yanıt vermeyen uygulama ana iş parçacığını varsayılan 6 sn kilitlemesin.
+        AXUIElementSetMessagingTimeout(appElement, 1)
         var windowsRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(
             appElement, kAXWindowsAttribute as CFString, &windowsRef
@@ -794,6 +824,7 @@ final class WindowSwitcherController {
 
     private func minimizedWindows(of app: NSRunningApplication) -> [(title: String, frame: CGRect)] {
         let appElement = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(appElement, 1)
         var windowsRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsRef) == .success,
               let axWindows = windowsRef as? [AXUIElement] else { return [] }
@@ -835,13 +866,8 @@ final class WindowSwitcherController {
         return true
     }
 
-    private func presentSwitcher() async {
-        // Fare (ray/menü çubuğu) ya da klavye — hangi yoldan geldiğine
-        // bakmaksızın gerçek bir çağırma anı burada tek yerde toplanıyor;
-        // ayrıca `showPreview()`/klavye kısayolunda işaretlemek aynı
-        // kullanımı iki kez saymak olurdu.
-        UsageStore.track(.windowSwitcher, source: .keyboardShortcut)
-
+    /// Verilen uygulamaların ekrandaki ve simge durumundaki pencereleri.
+    func windowCards(for apps: [NSRunningApplication]) -> [SwitcherWindowInfo] {
         let ownPID = ProcessInfo.processInfo.processIdentifier
 
         // Yalnızca gerçekten ekranda olan pencereler. (`.optionAll`
@@ -851,22 +877,9 @@ final class WindowSwitcherController {
         // aşağıda Erişilebilirlik API'sinden kesin olarak bulunuyor.
         guard let rawList = CGWindowListCopyWindowInfo(
             [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
-        ) as? [[String: Any]] else { return }
+        ) as? [[String: Any]] else { return [] }
 
-        // Yalnızca Dock'ta görünen normal uygulamalar. Finder açık klasör
-        // pencereleriyle girer; penceresiz kartı ve uygulamayı sonlandıran
-        // kapat düğmesi ona uygulanmaz (bkz. `finderBundleIdentifier`).
-        // GlassDo'nun kendi pencereleri de listeye giriyor: ekrana
-        // çıkarılmış görev listesi ve ana pencere de kullanıcının geçmek
-        // isteyeceği pencereler. Eskiden uygulamanın tamamı PID ile
-        // dışarıda bırakılıyordu; bunun yerine yalnızca pencere olmayan
-        // yüzeyler eleniyor (bkz. `isSwitchableOwnWindow`) — değiştiricinin
-        // kendi bindirmesi listede kendini gösteremez.
-        let eligibleApps = NSWorkspace.shared.runningApplications.filter { app in
-            app.activationPolicy == .regular
-                && !Self.excludedBundleIdentifiers.contains(app.bundleIdentifier ?? "")
-        }
-        let eligiblePIDs = Set(eligibleApps.map(\.processIdentifier))
+        let eligiblePIDs = Set(apps.map(\.processIdentifier))
 
         typealias Entry = (pid: pid_t, windowID: CGWindowID, appName: String, title: String, frame: CGRect)
 
@@ -907,20 +920,9 @@ final class WindowSwitcherController {
         // yakalanıyor.
         // Gerçekten simge durumuna küçültülmüş pencereler (AX `kAXMinimized`).
         let minimized: [(app: NSRunningApplication, title: String, frame: CGRect)] =
-            eligibleApps.filter { $0.processIdentifier != ownPID }.flatMap { app in
+            apps.filter { $0.processIdentifier != ownPID }.flatMap { app in
                 minimizedWindows(of: app).map { (app, $0.title, $0.frame) }
             }
-
-        let pidsWithWindows = Set(entries.map(\.pid)).union(minimized.map(\.app.processIdentifier))
-
-        // Hiç penceresi olmayan (hepsi kapatılmış) uygulamalar — Cmd+Tab'ın
-        // da yaptığı gibi en azından logolarıyla listede yer alır.
-        let windowlessApps = eligibleApps.filter {
-            !pidsWithWindows.contains($0.processIdentifier) && $0.processIdentifier != ownPID
-                && $0.bundleIdentifier != Self.finderBundleIdentifier
-        }
-
-        guard !entries.isEmpty || !minimized.isEmpty || !windowlessApps.isEmpty else { return }
 
         var built: [SwitcherWindowInfo] = []
 
@@ -929,7 +931,8 @@ final class WindowSwitcherController {
             // Önce elde olanla çiziliyor: bu pencerenin daha önce alınmış
             // görüntüsü varsa o, yoksa boş. Taze görüntüler bindirim
             // açıldıktan sonra arkada yükleniyor (bkz. `loadThumbnails`).
-            let thumbnail = thumbnailCache[Self.cacheKey(pid: entry.pid, title: entry.title)]
+            let thumbnail = hasScreenRecordingPermission
+                ? thumbnailCache[Self.cacheKey(pid: entry.pid, title: entry.title)] : nil
 
             built.append(SwitcherWindowInfo(
                 windowID: entry.windowID, pid: entry.pid, appName: entry.appName,
@@ -940,24 +943,64 @@ final class WindowSwitcherController {
         for item in minimized {
             let pid = item.app.processIdentifier
             let name = item.app.localizedName ?? ""
-            // Küçültülmüş pencere ekranda çizilmediği için yakalanamaz —
-            // küçültülmeden önce alınmış son görüntüsü kullanılır.
-            let thumbnail = thumbnailCache[Self.cacheKey(pid: pid, title: item.title)]
             built.append(SwitcherWindowInfo(
                 windowID: nil, pid: pid, appName: name,
                 windowTitle: item.title,
                 frame: item.frame.width > 1 ? item.frame : nil,
-                icon: item.app.icon, thumbnail: thumbnail, isMinimized: true
+                icon: item.app.icon, thumbnail: nil, isMinimized: true
             ))
         }
 
-        for app in windowlessApps {
-            let name = app.localizedName ?? ""
-            built.append(SwitcherWindowInfo(
-                windowID: nil, pid: app.processIdentifier, appName: name,
-                windowTitle: name, frame: nil, icon: app.icon, thumbnail: nil
-            ))
+        return built
+    }
+
+    /// Görünür penceresi olmayan uygulamanın logo kartı; seçilince uygulama
+    /// öne gelip pencere açar (bkz. `restoreWindowlessApp`).
+    func windowlessCard(for app: NSRunningApplication) -> SwitcherWindowInfo {
+        let name = app.localizedName ?? ""
+        return SwitcherWindowInfo(
+            windowID: nil, pid: app.processIdentifier, appName: name,
+            windowTitle: name, frame: nil, icon: app.icon, thumbnail: nil
+        )
+    }
+
+    private func presentSwitcher() async {
+        // Fare (ray/menü çubuğu) ya da klavye — hangi yoldan geldiğine
+        // bakmaksızın gerçek bir çağırma anı burada tek yerde toplanıyor;
+        // ayrıca `showPreview()`/klavye kısayolunda işaretlemek aynı
+        // kullanımı iki kez saymak olurdu.
+        UsageStore.track(.windowSwitcher, source: .keyboardShortcut)
+
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+
+        // Yalnızca Dock'ta görünen normal uygulamalar. Finder açık klasör
+        // pencereleriyle girer; penceresiz kartı ve uygulamayı sonlandıran
+        // kapat düğmesi ona uygulanmaz (bkz. `finderBundleIdentifier`).
+        // GlassDo'nun kendi pencereleri de listeye giriyor: ekrana
+        // çıkarılmış görev listesi ve ana pencere de kullanıcının geçmek
+        // isteyeceği pencereler. Eskiden uygulamanın tamamı PID ile
+        // dışarıda bırakılıyordu; bunun yerine yalnızca pencere olmayan
+        // yüzeyler eleniyor (bkz. `isSwitchableOwnWindow`) — değiştiricinin
+        // kendi bindirmesi listede kendini gösteremez.
+        let eligibleApps = NSWorkspace.shared.runningApplications.filter { app in
+            app.activationPolicy == .regular
+                && !Self.excludedBundleIdentifiers.contains(app.bundleIdentifier ?? "")
         }
+        var built = windowCards(for: eligibleApps)
+        let openWindows = built
+
+        let pidsWithWindows = Set(built.map(\.pid))
+
+        // Hiç penceresi olmayan (hepsi kapatılmış) uygulamalar — Cmd+Tab'ın
+        // da yaptığı gibi en azından logolarıyla listede yer alır.
+        let windowlessApps = eligibleApps.filter {
+            !pidsWithWindows.contains($0.processIdentifier) && $0.processIdentifier != ownPID
+                && $0.bundleIdentifier != Self.finderBundleIdentifier
+        }
+
+        guard !built.isEmpty || !windowlessApps.isEmpty else { return }
+
+        built += windowlessApps.map(windowlessCard)
 
         // Bellekteki önbellek artık temizlenmiyor: küçültülmüş bir
         // pencerenin görüntüsü, uygulama kapanıp açıldıktan sonra da
@@ -979,7 +1022,17 @@ final class WindowSwitcherController {
         isVisible = true
         presentOverlay()
 
-        await loadThumbnails(for: entries)
+        await loadThumbnails(for: openWindows, while: { isVisible }) { card, thumbnail in
+            let key = Self.cacheKey(pid: card.pid, title: card.windowTitle)
+            thumbnailCache[key] = thumbnail
+            // Açık pencerenin sonraki çağrıda hemen görünmesi için sakla;
+            // simge durumundaki kartlar bu önbelleği kullanmaz.
+            SwitcherThumbnailStore.store(thumbnail, for: key)
+
+            guard isVisible, let index = windows.firstIndex(where: { $0.windowID == card.windowID }) else { return }
+            windows[index].thumbnail = thumbnail
+            updateOverlay()
+        }
     }
 
     /// Küçük resimleri bindirim açıldıktan SONRA yükler.
@@ -990,31 +1043,25 @@ final class WindowSwitcherController {
     /// değiştirici "açık değil" sayıldığı için basılan Tab'lar kayboluyor,
     /// bırakılan ⌥ yakalanmıyordu. Artık liste anında çiziliyor, görüntüler
     /// geldikçe yerine oturuyor.
-    private func loadThumbnails(
-        for entries: [(pid: pid_t, windowID: CGWindowID, appName: String, title: String, frame: CGRect)]
+    func loadThumbnails(
+        for cards: [SwitcherWindowInfo],
+        while isNeeded: () -> Bool,
+        onLoad: (SwitcherWindowInfo, NSImage) -> Void
     ) async {
         guard let shareable = try? await SCShareableContent.excludingDesktopWindows(
             false, onScreenWindowsOnly: true
         ) else { return }
 
-        for entry in entries {
+        for card in cards {
             // Kullanıcı bu arada seçimini yaptıysa yakalamayı sürdürmenin
             // anlamı yok.
-            guard isVisible else { return }
-            guard let scWindow = shareable.windows.first(where: { $0.windowID == entry.windowID }),
+            guard isNeeded() else { return }
+            // Simge durumundaki kartların `windowID`'si yok, atlanıyorlar.
+            guard let windowID = card.windowID,
+                  let scWindow = shareable.windows.first(where: { $0.windowID == windowID }),
                   let thumbnail = await Self.captureThumbnail(of: scWindow) else { continue }
 
-            let key = Self.cacheKey(pid: entry.pid, title: entry.title)
-            thumbnailCache[key] = thumbnail
-            // Küçültülmüş pencerelerin kartı bu görüntüden besleniyor ve
-            // uygulama yeniden başladığında bellekteki kopya gidiyor.
-            SwitcherThumbnailStore.store(thumbnail, for: key)
-
-            guard isVisible,
-                  let index = windows.firstIndex(where: { $0.windowID == entry.windowID })
-            else { continue }
-            windows[index].thumbnail = thumbnail
-            updateOverlay()
+            onLoad(card, thumbnail)
         }
     }
 

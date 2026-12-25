@@ -80,10 +80,10 @@ struct NotepadView: View {
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(note.title.isEmpty ? L10n.s("Yeni not", "New note", "Новая заметка") : note.title)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.app(size: 14, weight: .semibold))
                     .lineLimit(1)
                 Text(Self.timeLabel(note.updatedAt))
-                    .font(.system(size: 11))
+                    .font(.app(size: 11))
                     .opacity(0.75)
             }
             .foregroundStyle(isSelected ? Color.white.opacity(0.95) : .primary)
@@ -194,7 +194,7 @@ private struct NotepadEditor: View {
                 }
                 TextField("", text: binding(for: line.id), axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 18))
+        .font(.app(size: 18))
                     .strikethrough(line.isChecked)
                     .foregroundStyle(line.isChecked ? .secondary : .primary)
                     .focused($focused, equals: line.id)

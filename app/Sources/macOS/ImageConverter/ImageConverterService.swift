@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import GlassDoKit
 import ImageIO
 import UniformTypeIdentifiers
 import libwebp
@@ -49,8 +50,8 @@ enum ImageConverterError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .unreadable(let name): "\(name) okunamadı."
-        case .encodeFailed(let name): "\(name) dönüştürülemedi."
+        case .unreadable(let name): L10n.s("\(name) okunamadı.", "Couldn’t read \(name).", "Не удалось прочитать \(name).")
+        case .encodeFailed(let name): L10n.s("\(name) dönüştürülemedi.", "Couldn’t convert \(name).", "Не удалось конвертировать \(name).")
         }
     }
 }

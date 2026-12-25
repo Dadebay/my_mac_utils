@@ -20,12 +20,13 @@ enum SystemPalette {
 
 // MARK: - Kart kabuğu
 
-/// Referans tasarımın kart düzeni: ince çizgili ikon + başlık, sağda ayar
-/// düğmesi, altında içerik. Kartlar arası ayrım dolgu yerine ayraçla
+/// Diğer sayfalarla aynı kart başlığı: renkli daire içinde simge + ad, sağda
+/// işlem menüsü, altında içerik. Kartlar arası ayrım dolgu yerine ayraçla
 /// yapılıyor — panoda yan yana dizildiklerinde tek bir yüzey gibi okunsun.
 struct StatCard<Content: View>: View {
     let symbolName: String
     let title: String
+    var tint: Color = SystemPalette.accent
     var onOpenSettings: (() -> Void)?
     /// Kartı masaüstünde ayrı bir pencereye çıkarır. Verilmezse düğme
     /// çizilmiyor — panel ve menü çubuğu kartları çıkarılamıyor.
@@ -36,12 +37,15 @@ struct StatCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 Image(systemName: symbolName)
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 18, height: 18)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(tint)
+                    .frame(width: 24, height: 24)
+                    .background(Circle().fill(tint.opacity(0.14)))
+                    .accessibilityHidden(true)
 
                 Text(title)
-                    .font(.app(.titleLarge, weight: .semibold))
+                    .font(.app(.bodyLarge, weight: .semibold))
+                    .lineLimit(1)
 
                 Spacer(minLength: 8)
 
@@ -58,11 +62,15 @@ struct StatCard<Content: View>: View {
                     } label: {
                         Image(systemName: "ellipsis")
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
                     }
-                    .menuStyle(.borderlessButton)
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
                     .menuIndicator(.hidden)
                     .fixedSize()
+                    .accessibilityLabel(L10n.s("Diğer işlemler", "More actions", "Другие действия"))
                 }
             }
 
@@ -74,7 +82,7 @@ struct StatCard<Content: View>: View {
 
 // MARK: - Baskın değer
 
-/// Kartın tek baskın sayısı. Referanstaki gibi çok büyük ve sıkı aralıklı;
+/// Kartın tek baskın sayısı, diğer sayfalardaki büyük değerlerle aynı boyda;
 /// altındaki ikincil satır bağlamı taşır.
 ///
 /// Kart ilk göründüğünde rakam sıfırdan gerçek değere doğru "sayarak"
@@ -87,7 +95,7 @@ struct StatHeadline: View {
     let value: String
     var detail: String?
     var reduceMotion = false
-    var size: CGFloat = 40
+    var size: CGFloat = 28
     /// Kartın kendisi mi, yoksa sayının anlamı mı ("son açılıştan beri
     /// geçen süre" gibi) sayma animasyonuna uygun değilse false verilir.
     var countsUpOnAppear = true
@@ -95,7 +103,7 @@ struct StatHeadline: View {
     @State private var displayedValue: String
     @State private var hasCountedUp = false
 
-    init(value: String, detail: String? = nil, reduceMotion: Bool = false, size: CGFloat = 40, countsUpOnAppear: Bool = true) {
+    init(value: String, detail: String? = nil, reduceMotion: Bool = false, size: CGFloat = 28, countsUpOnAppear: Bool = true) {
         self.value = value
         self.detail = detail
         self.reduceMotion = reduceMotion
@@ -110,16 +118,15 @@ struct StatHeadline: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(displayedValue)
-                .font(.app(size: size, weight: .bold))
+                .font(.app(size: size, weight: .semibold))
                 .monospacedDigit()
-                .tracking(-1.0)
                 .contentTransition(reduceMotion ? .identity : .numericText())
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
 
             if let detail {
                 Text(detail)
-                    .font(.app(.title, weight: .medium))
+                    .font(.app(.body, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -162,12 +169,14 @@ struct StatPill: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(label)
-                .font(.app(.bodyLarge))
-                .foregroundStyle(.secondary)
+            if !label.isEmpty {
+                Text(label)
+                    .font(.app(.body))
+                    .foregroundStyle(.secondary)
+            }
 
             Text(value)
-                .font(.app(.bodyLarge, weight: .bold))
+                .font(.app(.body, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(tint ?? .primary)
                 .contentTransition(reduceMotion ? .identity : .numericText())
@@ -177,8 +186,8 @@ struct StatPill: View {
         // Sığmama sorununu satırın kendisi çözüyor: `StatPillRow` rozeti
         // alt satıra indiriyor.
         .fixedSize(horizontal: true, vertical: false)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
         .background {
             RoundedRectangle(cornerRadius: Layout.Radius.small, style: .continuous)
                 .fill(Color.primary.opacity(0.07))
@@ -298,12 +307,13 @@ struct StatColumns: View {
             ForEach(items) { item in
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.label)
-                        .font(.app(.bodyLarge))
+                        .font(.app(.caption, weight: .medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.75)
 
                     Text(item.value)
-                        .font(.app(.title, weight: .semibold))
+                        .font(.app(size: 15, weight: .semibold))
                         .monospacedDigit()
                         .contentTransition(reduceMotion ? .identity : .numericText())
                         .lineLimit(1)
@@ -334,19 +344,20 @@ struct StatLegend: View {
             ForEach(items) { item in
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        Circle()
                             .fill(item.color)
-                            .frame(width: 7, height: 7)
+                            .frame(width: 6, height: 6)
 
                         Text(item.label)
-                            .font(.app(.bodyLarge, weight: .medium))
+                            .font(.app(.caption, weight: .medium))
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                     }
 
                     Text(item.value)
-                        .font(.app(.headline, weight: .semibold))
+                        .font(.app(.bodyLarge, weight: .semibold))
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
                         .contentTransition(reduceMotion ? .identity : .numericText())
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
@@ -354,63 +365,6 @@ struct StatLegend: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-    }
-}
-
-// MARK: - Çubuk grafiği
-
-/// Geçmiş serisi. Çizgi değil çubuk: örnekler ayrık zamanlarda alınıyor,
-/// çizgi bunları sürekli bir sinyal gibi gösterip aradaki boşluğu
-/// uydururdu.
-struct StatBarChart: View {
-    let samples: [Double]
-    var color: Color = SystemPalette.accent
-    /// Sabit tavan yoksa seri kendi en yükseğine göre ölçeklenir — yavaş
-    /// değişen büyüklüklerde (disk gibi) fark görünür kalsın diye.
-    var normalizesToPeak = false
-    var height: CGFloat = 74
-    /// Grafiğin kaç yuvası olduğu sabit; seri kısa olsa da düzen zıplamasın.
-    var capacity: Int = 46
-
-    private var normalized: [Double] {
-        let visible = Array(samples.suffix(max(capacity, 1)))
-        guard !visible.isEmpty else { return [] }
-        guard normalizesToPeak else { return visible.map { min(max($0, 0), 1) } }
-
-        let peak = visible.max() ?? 0
-        guard peak > 0 else { return visible.map { _ in 0 } }
-        // Tepe değeri tavana yapışmasın diye biraz pay bırakılıyor.
-        return visible.map { min(max($0 / (peak * 1.1), 0), 1) }
-    }
-
-    var body: some View {
-        GeometryReader { geo in
-            let spacing: CGFloat = 2
-            let width = max(
-                (geo.size.width - spacing * CGFloat(capacity - 1)) / CGFloat(capacity), 1
-            )
-
-            // Seri sağ kenardan sola doğru akar: en yeni örnek hep aynı
-            // yerde durur, geçmiş dolarken grafik sıçramaz.
-            HStack(alignment: .bottom, spacing: spacing) {
-                Spacer(minLength: 0)
-                ForEach(Array(normalized.enumerated()), id: \.offset) { _, sample in
-                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(color)
-                        .frame(width: width, height: max(geo.size.height * CGFloat(sample), 2))
-                }
-            }
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .bottomTrailing)
-        }
-        .frame(height: height)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 5)
-        .background {
-            RoundedRectangle(cornerRadius: Layout.Radius.medium, style: .continuous)
-                .fill(SystemPalette.chartSurface)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: Layout.Radius.medium, style: .continuous))
-        .accessibilityHidden(true)
     }
 }
 
@@ -723,7 +677,7 @@ struct StatThermometerGauge: View {
 
 /// Her mantıksal çekirdeğin **o andaki** yükü, çekirdek başına bir sütun.
 ///
-/// `StatBarChart` ile karıştırılmamalı: orada yatay eksen zamandır, burada
+/// `StatStackedBarChart` ile karıştırılmamalı: orada yatay eksen zamandır, burada
 /// çekirdek sırası. İkisi alt alta durduğunda "ne zaman yüklendi" ile
 /// "hangi çekirdek yüklü" birbirinden ayrılıyor — tek grafikle ikisi
 /// birden okunamıyordu.

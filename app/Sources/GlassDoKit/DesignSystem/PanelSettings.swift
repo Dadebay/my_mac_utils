@@ -25,6 +25,8 @@ public enum PanelSettings {
     public static let showProcessorIconKey = "panel.icon.processor"
     public static let showVolumeIconKey = "panel.icon.volume"
     public static let showKeyboardCleanIconKey = "panel.icon.keyboardClean"
+    public static let showWalletIconKey = "panel.icon.wallet"
+    public static let showTorrentIconKey = "panel.icon.torrent"
     public static let showPinIconKey = "panel.icon.pin"
     public static let showSettingsIconKey = "panel.icon.settings"
     public static let showWindowSwitcherIconKey = "panel.icon.windowSwitcher"
@@ -40,7 +42,7 @@ public enum PanelSettings {
 
     /// Ayarlardaki "görünür ikon" sayacının paydası — yeni bir ikon
     /// eklendiğinde tek yerden güncellensin.
-    public static let totalIconCount = 15
+    public static let totalIconCount = 16
 
     public static let iconScaleRange: ClosedRange<Double> = 0.8...1.3
     public static let panelWidthRange: ClosedRange<Double> = 260...420
@@ -77,7 +79,7 @@ public enum PanelSettings {
         let d = UserDefaults.standard
         for key in [showTasksIconKey, showAddIconKey, showCompletedIconKey,
                     showFoldersIconKey, showMemoryIconKey, showClipboardIconKey, showPinIconKey,
-                    showSettingsIconKey, showWindowSwitcherIconKey] {
+                    showSettingsIconKey, showWindowSwitcherIconKey, showWalletIconKey, showTorrentIconKey] {
             d.set(true, forKey: key)
         }
         // Sistem ölçerleri isteğe bağlı: ray zaten sekiz ikonla dolu, dördünü
@@ -143,6 +145,9 @@ public enum PanelSettings {
     public static var showPinIcon: Bool { flag(showPinIconKey) }
     public static var showSettingsIcon: Bool { flag(showSettingsIconKey) }
     public static var showWindowSwitcherIcon: Bool { flag(showWindowSwitcherIconKey) }
+    /// Hızlı harcama girişi: kullanıcının istediği bir araç, varsayılan açık.
+    public static var showWalletIcon: Bool { flag(showWalletIconKey) }
+    public static var showTorrentIcon: Bool { flag(showTorrentIconKey) }
 
     // Sistem ölçerleri varsayılan olarak kapalı — kullanıcı Ayarlar'dan açar.
     public static var showNetworkIcon: Bool { flag(showNetworkIconKey, default: false) }
@@ -165,7 +170,7 @@ public enum PanelSettings {
     public static var visibleIconCount: Int {
         [showTasksIcon, showAddIcon, showCompletedIcon, showFoldersIcon,
          showMemoryIcon, showClipboardIcon, showNetworkIcon, showBatteryIcon, showDiskIcon,
-         showProcessorIcon, showVolumeIcon, showKeyboardCleanIcon,
+         showProcessorIcon, showVolumeIcon, showKeyboardCleanIcon, showWalletIcon, showTorrentIcon,
          showPinIcon, showSettingsIcon, showWindowSwitcherIcon]
             .filter { $0 }.count
     }

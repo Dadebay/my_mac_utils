@@ -34,7 +34,6 @@ struct PanelShelfView: View {
     @State private var deleting: StorageItem?
     @State private var errorMessage: String?
     @State private var isDropTargeted = false
-    @State private var isSearching = false
     /// Izgaranın kullanabildiği genişlik — sütun sayısı buna göre.
     @State private var contentWidth: CGFloat = 0
 
@@ -82,8 +81,6 @@ struct PanelShelfView: View {
                 errorBanner(message)
             }
 
-            Divider().opacity(0.4)
-
             content
         }
         .frame(
@@ -91,7 +88,6 @@ struct PanelShelfView: View {
             maxHeight: .infinity,
             alignment: .top
         )
-        .toolbar { if !isCompact { windowToolbar } }
         .shelfSurfaceFrame(isCompact: isCompact)
         // Bırakma hedefi bütün yüzey: kullanıcı dosyayı ızgaranın boşluğuna
         // da bırakabilmeli, yalnızca kartların üstüne değil.
@@ -154,222 +150,133 @@ struct PanelShelfView: View {
 
     // MARK: - Araç çubuğu
 
-    /// Tek satır: kimlik solda, denetimler sağda. Dar panelde arama alanı
-    /// kendi satırına iniyor — sıkıştırılsaydı üç karakter genişliğinde,
-    /// kullanılamaz bir kutuya dönerdi.
-    /// Solda kimlik, sağda denetimler. Arama alanı sürekli açık durmuyor:
-    /// rafta çoğunlukla bir avuç dosya oluyor ve hep açık bir arama kutusu
-    /// başlığın yarısını yiyordu. Büyütece basınca (ya da ⌘F) yerinde
-    /// açılıyor.
+    /// Ana pencerede diğer sayfalarla aynı tek satır, kenar panelinde
+    /// panelin ortak başlığı ve altında arama.
     @ViewBuilder
     private var toolbar: some View {
         if isCompact {
-            VStack(spacing: 8) {
+            VStack(spacing: 10) {
                 HStack(spacing: 6) {
-                    titleBlock
-                    Spacer(minLength: 6)
-                    countLabel
-                    layoutToggle
-                    sortMenu
-                    overflowMenu
+                    panelHeader(
+                        symbol: "tray.full",
+                        title: L10n.shelfTitle,
+                        subtitle: L10n.shelfItemCount(items.count),
+                        tint: .appAccent
+                    )
+                    layoutPicker
+                    moreMenu
                 }
-                searchField
+                if !items.isEmpty { searchField }
             }
             .padding(.horizontal, metrics.gutter)
-            .padding(.vertical, 10)
-        }
-        // Ana pencerede denetimler sayfanın içinde değil, pencerenin kendi
-        // araç çubuğunda (bkz. `windowToolbar`): sayfa başlığının hemen
-        // altında ikinci bir şerit, üst şeridin yaptığı işi tekrar
-        // ediyordu.
-    }
-
-    /// Ana penceredeki denetimler: pencere araç çubuğunun sağ ucunda.
-    ///
-    /// SwiftUI'da araç çubuğu öğelerini sayfanın kendisi bildirebiliyor;
-    /// bu sayede arama, düzen ve sıralama durumu burada, ait olduğu yerde
-    /// kalıyor — üst pencereye taşınması gerekmiyor.
-    @ToolbarContentBuilder
-    private var windowToolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
-            if isSearching {
-                searchField
-                    .frame(width: 220)
-            } else {
-                countLabel
-                searchButton
+            .padding(.top, 14)
+            .padding(.bottom, 10)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                pageToolbar(isWide: true)
+                pageToolbar(isWide: false)
             }
-
-            layoutToggle
-            sortMenu
-            overflowMenu
+            .pageHeader()
         }
-        /*
-         * Öğelerin altındaki ortak cam hap kaldırıldı.
-         *
-         * macOS 26 araç çubuğu öğelerini varsayılan olarak tek bir cam
-         * yüzeyin üstünde toplıyor. Burada iki sorun çıkarıyordu: pencerenin
-         * kendi zemini üzerinde ikinci bir yüzey gereksiz bir katman, ve o
-         * yüzey açık bir malzeme olarak kabul edildiği için içindeki
-         * `.primary` ikonlar siyaha çözülüyordu — sıralama ve "…" ikonları
-         * bu yüzden koyu görünüyordu.
-         */
-        .sharedBackgroundVisibility(.hidden)
     }
 
-    /// Ana penceredeki "neredeyim" rozetiyle aynı renk çifti (bkz.
-    /// `SidebarEntry.allSystemEntries`, `.folders`) — kenar panelinde o
-    /// rozet hiç yok, ikonun kendisi tek kimlik göstergesi, o yüzden gri
-    /// değil sayfanın rengini taşıması gerekiyor.
-    private static let iconColors: [Color] = [
-        Color(red: 0.56, green: 0.61, blue: 0.72),
-        Color(red: 0.36, green: 0.41, blue: 0.52),
-    ]
-
-    private var titleBlock: some View {
-        HStack(spacing: 9) {
-            RoundedRectangle(cornerRadius: Layout.Radius.small, style: .continuous)
-                .fill(LinearGradient(colors: Self.iconColors, startPoint: .top, endPoint: .bottom))
-                .frame(width: 26, height: 26)
-                .overlay {
-                    HugeIcon(name: .shelf, size: 14)
-                        .foregroundStyle(.white)
-                }
-                .overlay {
-                    RoundedRectangle(cornerRadius: Layout.Radius.small, style: .continuous)
-                        .strokeBorder(.white.opacity(0.22), lineWidth: 0.5)
-                }
-                .shadow(color: (Self.iconColors.last ?? .black).opacity(0.35), radius: 3, y: 1)
-
+    private func pageToolbar(isWide: Bool) -> some View {
+        HStack(spacing: 10) {
             Text(L10n.shelfTitle)
-                .font(.app(size: metrics.titleSize, weight: .semibold))
-        }
-    }
-
-    private var countLabel: some View {
-        Text(L10n.shelfItemCount(items.count))
-            .font(.app(.bodyLarge))
-            .monospacedDigit()
-            .foregroundStyle(.secondary)
-            .contentTransition(reduceMotion ? .identity : .numericText())
-    }
-
-    private var searchButton: some View {
-        iconButton(systemName: "magnifyingglass", help: L10n.shelfSearchPlaceholder) {
-            isSearching = true
-            searchFocused = true
+                .font(.app(size: 24, weight: .semibold))
+                .fixedSize()
+            if isWide {
+                Text(L10n.shelfItemCount(items.count))
+                    .font(.app(.bodyLarge))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .fixedSize()
+            }
+            Spacer(minLength: 0)
+            searchField
+                .frame(minWidth: 80, idealWidth: 180, maxWidth: 200)
+            layoutPicker
+            sortMenu
+            moreMenu
+            if isWide {
+                Button(action: addFiles) {
+                    PageButtonLabel(title: L10n.addFiles, symbol: "plus")
+                }
+                .buttonStyle(.pressScale)
+            } else {
+                PageHeaderIconButton(symbol: "plus", title: L10n.addFiles, action: addFiles)
+            }
         }
     }
 
     private var searchField: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.tertiary)
 
             TextField(L10n.shelfSearchPlaceholder, text: $searchText)
                 .textFieldStyle(.plain)
-                .font(.app(.bodyLarge))
+                .font(.app(size: 12.5))
                 .focused($searchFocused)
                 .onExitCommand(perform: closeSearch)
 
-            Button(action: closeSearch) {
-                HugeIcon(name: .close, size: 10)
-                    .foregroundStyle(.tertiary)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L10n.shelfClearSearch)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background {
-            RoundedRectangle(cornerRadius: Layout.Radius.small, style: .continuous)
-                .fill(Color.primary.opacity(0.06))
-                .overlay {
-                    RoundedRectangle(cornerRadius: Layout.Radius.small, style: .continuous)
-                        .strokeBorder(
-                            searchFocused ? Color.appAccent.opacity(0.55) : Color.primary.opacity(0.07),
-                            lineWidth: searchFocused ? 1 : 0.5
-                        )
+            if !searchText.isEmpty {
+                Button(action: closeSearch) {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.shelfClearSearch)
+            }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: searchFocused)
+        .padding(.horizontal, 10)
+        .frame(height: PageHeaderControlSurface.height)
+        .background { PageHeaderControlSurface(isFocused: searchFocused) }
     }
 
-    /// Izgara ve liste tek bir açma/kapama düğmesi değil, yan yana iki
-    /// seçenek: hangi yerleşimde olduğun düğmenin ikonundan değil, hangi
-    /// tarafın dolu olduğundan okunuyor.
-    private var layoutToggle: some View {
-        HStack(spacing: 2) {
-            layoutOption(.grid, isOn: !usesListLayout, help: L10n.shelfViewGrid) {
-                usesListLayout = false
-            }
-            layoutOption(.list, isOn: usesListLayout, help: L10n.shelfViewList) {
-                usesListLayout = true
-            }
-        }
-        .padding(2)
-        .background {
-            RoundedRectangle(cornerRadius: Layout.Radius.medium, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
-        }
+    private var layoutPicker: some View {
+        PillPicker(
+            label: L10n.s("Görünüm", "View", "Вид"),
+            options: [false, true], selection: $usesListLayout,
+            showsTitles: false,
+            symbol: { $0 ? "list.bullet" : "square.grid.2x2" }
+        ) { $0 ? L10n.shelfViewList : L10n.shelfViewGrid }
     }
 
-    private func layoutOption(
-        _ icon: HugeIconName,
-        isOn: Bool,
-        help: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HugeIcon(name: icon, size: 13)
-                /* Seçili olmayan da okunur kalıyor: `.secondary` koyu
-                   zeminde devre dışı gibi görünüyordu. Ayrımı artık
-                   arkadaki hap şekli taşıyor. */
-                .foregroundStyle(isOn ? Color.primary : Color.primary.opacity(0.62))
-                .frame(width: 24, height: 20)
-                .background {
-                    RoundedRectangle(cornerRadius: Layout.Radius.small, style: .continuous)
-                        .fill(isOn ? Color.primary.opacity(0.10) : .clear)
-                }
-                .contentShape(Rectangle())
+    private var sortPicker: some View {
+        Picker(L10n.shelfSortLabel, selection: Binding(
+            get: { sort },
+            set: { sortRaw = $0.rawValue }
+        )) {
+            ForEach(ShelfSort.allCases) { option in
+                Text(option.label).tag(option)
+            }
         }
-        .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(help)
-        .accessibilityAddTraits(isOn ? [.isSelected] : [])
+        .pickerStyle(.inline)
     }
 
     private var sortMenu: some View {
-        Menu {
-            Picker(L10n.shelfSortLabel, selection: Binding(
-                get: { sort },
-                set: { sortRaw = $0.rawValue }
-            )) {
-                ForEach(ShelfSort.allCases) { option in
-                    Text(option.label).tag(option)
-                }
-            }
-            .pickerStyle(.inline)
-        } label: {
-            HugeIcon(name: .sort, size: 14)
-                .foregroundStyle(.primary)
+        Menu { sortPicker } label: {
+            PageHeaderIcon(symbol: "arrow.up.arrow.down")
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
         .help(L10n.shelfSortLabel)
         .accessibilityLabel(L10n.shelfSortLabel)
     }
 
-    /// "Dosya Ekle" burada: sürükle-bırak rafın asıl yolu, boş durumda da
-    /// kendi düğmesi var. Başlıkta sürekli duran bir düğme, en sık
-    /// kullanılan eylem olmadığı hâlde en çok yeri kaplıyordu.
-    private var overflowMenu: some View {
+    /// Dar panelde sıralama da burada: ayrı bir düğme başlığa yer bırakmıyor.
+    private var moreMenu: some View {
         Menu {
-            Button { addFiles() } label: { Label(L10n.addFiles, huge: .plus) }
-
-            Divider()
+            if isCompact {
+                Button { addFiles() } label: { Label(L10n.addFiles, huge: .plus) }
+                Divider()
+                sortPicker
+                Divider()
+            }
 
             Section(L10n.shelfDragOutSection) {
                 Toggle(L10n.shelfRemoveOnDrag, isOn: $removesOnDragOut)
@@ -382,37 +289,18 @@ struct PanelShelfView: View {
                 .disabled(items.isEmpty)
             Text(L10n.shelfClearHint)
         } label: {
-            HugeIcon(name: .more, size: 14)
-                .foregroundStyle(.primary)
+            PageHeaderIcon(symbol: "ellipsis")
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-    }
-
-    private func iconButton(
-        systemName: String,
-        help: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 12, weight: .medium))
-                // Tam kontrast: bu ikonlar sayfanın eylemleri, ikincil
-                // bilgi değil. `.secondary` koyu zeminde griye düşüyor ve
-                // devre dışıymış gibi okunuyordu.
-                .foregroundStyle(.primary)
-                .frame(width: 22, height: 22)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(help)
+        .help(L10n.s("Diğer işlemler", "More actions", "Другие действия"))
+        .accessibilityLabel(L10n.s("Diğer işlemler", "More actions", "Другие действия"))
     }
 
     private func closeSearch() {
         searchText = ""
-        isSearching = false
         searchFocused = false
     }
 
@@ -443,7 +331,8 @@ struct PanelShelfView: View {
                 .fill(SystemPalette.danger.opacity(0.12))
         }
         .padding(.horizontal, metrics.gutter)
-        .padding(.bottom, 8)
+        .padding(.top, isCompact ? 0 : 12)
+        .padding(.bottom, isCompact ? 8 : 0)
     }
 
     // MARK: - İçerik
@@ -504,7 +393,8 @@ struct PanelShelfView: View {
                 }
             }
             .padding(.horizontal, metrics.gutter)
-            .padding(.vertical, metrics.cardSpacing)
+            .padding(.top, metrics.topInset)
+            .padding(.bottom, metrics.gutter)
             .animation(motion, value: visibleItems.map(\.id))
         }
     }
@@ -512,7 +402,8 @@ struct PanelShelfView: View {
     private var plainGrid: some View {
         cardGrid(visibleItems)
             .padding(.horizontal, metrics.gutter)
-            .padding(.vertical, metrics.cardSpacing)
+            .padding(.top, metrics.topInset)
+            .padding(.bottom, metrics.gutter)
             .animation(motion, value: visibleItems.map(\.id))
     }
 
@@ -562,13 +453,12 @@ struct PanelShelfView: View {
             Text(group.title)
                 .font(.app(size: metrics.nameSize, weight: .semibold))
                 .foregroundStyle(.primary)
-                .textCase(.uppercase)
-                .kerning(0.5)
+                .accessibilityAddTraits(.isHeader)
 
             Text(L10n.shelfItemCount(group.items.count))
                 .font(.app(size: metrics.metaSize))
                 .monospacedDigit()
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
 
             Spacer(minLength: 0)
         }
@@ -589,10 +479,11 @@ struct PanelShelfView: View {
     }
 
     private var list: some View {
-        LazyVStack(spacing: 2) {
+        LazyVStack(spacing: 4) {
             ForEach(visibleItems) { item in
                 ShelfListRow(
                     item: item,
+                    isCompact: isCompact,
                     isSelected: selection == item.url,
                     palette: palette,
                     reduceMotion: reduceMotion,
@@ -601,8 +492,9 @@ struct PanelShelfView: View {
                 )
             }
         }
-        .padding(.horizontal, metrics.gutter - 4)
-        .padding(.vertical, 8)
+        .padding(.horizontal, metrics.gutter)
+        .padding(.top, metrics.topInset)
+        .padding(.bottom, metrics.gutter)
         .animation(motion, value: visibleItems.map(\.id))
     }
 
@@ -610,51 +502,48 @@ struct PanelShelfView: View {
     /// eylem. Büyük bir karşılama ekranı değil: raf zaten kullanıcının
     /// kendi isteğiyle açtığı bir sayfa.
     private var emptyState: some View {
-        VStack(spacing: 10) {
-            HugeIcon(name: .drop, size: 26)
-                .foregroundStyle(.tertiary)
+        let shape = RoundedRectangle(cornerRadius: Layout.Radius.card, style: .continuous)
+
+        return VStack(spacing: 8) {
+            Image(systemName: "tray.and.arrow.down")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(Color.appAccent)
+                .frame(width: 52, height: 52)
+                .background(Circle().fill(Color.appAccent.opacity(0.14)))
+                .padding(.bottom, 4)
+                .accessibilityHidden(true)
 
             Text(L10n.shelfEmptyTitle)
-                .font(.app(.headline, weight: .semibold))
+                .font(.app(size: isCompact ? 15 : 17, weight: .semibold))
 
             Text(L10n.shelfEmptyBody)
-                .font(.app(.body))
+                .font(.app(.bodyLarge))
                 .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
 
             Button(action: addFiles) {
-                Text(L10n.addFiles)
-                    .font(.app(.bodyLarge, weight: .medium))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 5)
-                    .background {
-                        RoundedRectangle(cornerRadius: Layout.Radius.small, style: .continuous)
-                            .fill(Color.primary.opacity(0.08))
-                    }
+                PageButtonLabel(title: L10n.addFiles, symbol: "plus", isPrimary: isCompact)
             }
-            .buttonStyle(.pressScale(reduceMotion ? 1 : 0.97))
-            .padding(.top, 2)
+            .buttonStyle(.pressScale)
+            .padding(.top, 8)
         }
+        .multilineTextAlignment(.center)
+        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.horizontal, 28)
+        .background(Color.primary.opacity(0.025), in: shape)
+        .overlay {
+            shape.strokeBorder(
+                Color.primary.opacity(0.14),
+                style: StrokeStyle(lineWidth: 1, dash: [6, 5])
+            )
+        }
+        .padding(.horizontal, metrics.gutter)
+        .padding(.top, metrics.topInset)
+        .padding(.bottom, metrics.gutter)
     }
 
     private var noResultsState: some View {
-        VStack(spacing: 7) {
-            Text(L10n.shelfNoMatches(query))
-                .font(.app(.bodyLarge))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Button(L10n.shelfClearSearch) { searchText = "" }
-                .buttonStyle(.plain)
-                .font(.app(.body, weight: .medium))
-                .foregroundStyle(Color.appAccent)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.horizontal, 28)
+        PageEmptyState(symbol: "magnifyingglass", title: L10n.shelfNoMatches(query))
     }
 
     /// Sürükleme sırasında yüzeyin tamamını örtmek yerine kenarda bir
@@ -683,10 +572,7 @@ struct PanelShelfView: View {
     /// yerine araç çubuğundaki alanlara bağlanamıyor: arama alanı bir
     /// `TextField`, kısayolu yok.
     private var shortcutSink: some View {
-        Button("") {
-            isSearching = true
-            searchFocused = true
-        }
+        Button("") { searchFocused = true }
         .keyboardShortcut("f", modifiers: .command)
         .opacity(0)
         .accessibilityHidden(true)
@@ -864,7 +750,8 @@ struct ShelfMetrics {
     let cardMinWidth: CGFloat
     let cardSpacing: CGFloat
     let previewHeight: CGFloat
-    let titleSize: CGFloat
+    /// Başlığın altından içeriğe.
+    let topInset: CGFloat
     let nameSize: CGFloat
     let metaSize: CGFloat
 
@@ -872,21 +759,21 @@ struct ShelfMetrics {
     /// beş sütun çıkıyor, pencere daraldıkça dörde, üçe, ikiye iniyor —
     /// küçülen şey sütun sayısı, küçük resmin kendisi değil.
     static let regular = ShelfMetrics(
-        gutter: 16,
+        gutter: 24,
         cardMinWidth: 180,
         cardSpacing: 12,
         previewHeight: 112,
-        titleSize: 17,
+        topInset: 16,
         nameSize: 13,
         metaSize: 11.5
     )
 
     static let compact = ShelfMetrics(
-        gutter: 12,
+        gutter: 16,
         cardMinWidth: 132,
         cardSpacing: 10,
         previewHeight: 84,
-        titleSize: 13,
+        topInset: 4,
         nameSize: 12,
         metaSize: 10.5
     )
@@ -898,11 +785,7 @@ extension View {
     @ViewBuilder
     func shelfSurfaceFrame(isCompact: Bool) -> some View {
         if isCompact {
-            frame(
-                width: PanelSettings.panelWidth,
-                height: PanelSettings.effectivePanelHeight,
-                alignment: .top
-            )
+            edgePanelContentFrame()
         } else {
             self
         }
@@ -952,7 +835,7 @@ struct ShelfDayGroup: Identifiable {
 /// `Color.primary` üzerinden opaklık: uygulama açık temayı da destekliyor,
 /// koyu griye çivilenmiş bir kart açık temada kara bir delik olurdu.
 struct ShelfPalette {
-    var card: Color = Color.primary.opacity(0.05)
+    var card: Color = Color.primary.opacity(0.07)
     var hover: Color = Color.primary.opacity(0.035)
     var border: Color = Color.primary.opacity(0.07)
     /// Küçük resmin arkasındaki kuyu — kart yüzeyinden bir tık daha derin,
@@ -1225,7 +1108,7 @@ private struct ShelfGridCard: View {
 
     @State private var isHovering = false
 
-    private var cornerRadius: CGFloat { 10 }
+    private var cornerRadius: CGFloat { Layout.Radius.large }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1233,7 +1116,7 @@ private struct ShelfGridCard: View {
                 ShelfThumbnail(
                     item: item,
                     height: metrics.previewHeight,
-                    cornerRadius: cornerRadius - 2,
+                    cornerRadius: cornerRadius - 3,
                     symbolSize: metrics.previewHeight * 0.28
                 )
 
@@ -1253,7 +1136,7 @@ private struct ShelfGridCard: View {
 
                 Text(ShelfFormat.metadata(item))
                     .font(.app(size: metrics.metaSize))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -1264,7 +1147,7 @@ private struct ShelfGridCard: View {
         }
         .background {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(isHovering ? palette.card.opacity(1) : palette.hover)
+                .fill(isHovering ? palette.card : palette.hover)
         }
         .overlay {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -1305,6 +1188,8 @@ private struct ShelfGridCard: View {
 /// tek bakışta taranabilir.
 private struct ShelfListRow: View {
     let item: StorageItem
+    /// Dar panelde üç sütun ada yer bırakmıyor: künye adın altına iniyor.
+    let isCompact: Bool
     let isSelected: Bool
     let palette: ShelfPalette
     let reduceMotion: Bool
@@ -1318,17 +1203,25 @@ private struct ShelfListRow: View {
             ShelfThumbnail(item: item, height: 30, cornerRadius: Layout.Radius.small, symbolSize: 14, inset: 3)
                 .frame(width: 42)
 
-            Text(ShelfFormat.displayName(item))
-                .font(.app(.headline, weight: .medium))
-                .lineLimit(1)
-                .truncationMode(.middle)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(ShelfFormat.displayName(item))
+                    .font(.app(isCompact ? .bodyLarge : .headline, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if isCompact {
+                    Text(ShelfFormat.metadata(item))
+                        .font(.app(.caption))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
 
             Spacer(minLength: 8)
 
             if isHovering {
                 ShelfHoverBar(actions: actions)
                     .transition(.opacity)
-            } else {
+            } else if !isCompact {
                 Text(ShelfFormat.typeLabel(item))
                     .font(.app(.body))
                     .foregroundStyle(.secondary)
@@ -1342,7 +1235,7 @@ private struct ShelfListRow: View {
 
                 Text(ShelfFormat.relative(item.modifiedAt))
                     .font(.app(.body))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .frame(width: 84, alignment: .trailing)
             }
         }
@@ -1350,7 +1243,7 @@ private struct ShelfListRow: View {
         .padding(.vertical, 5)
         .background {
             RoundedRectangle(cornerRadius: Layout.Radius.medium, style: .continuous)
-                .fill(isSelected ? Color.appAccent.opacity(0.16) : (isHovering ? palette.card : .clear))
+                .fill(isSelected ? Color.appAccent.opacity(0.16) : (isHovering ? palette.card : palette.hover))
         }
         .onHover { isHovering = $0 }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovering)

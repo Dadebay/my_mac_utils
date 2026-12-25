@@ -13,6 +13,13 @@ final class AndroidBrowserModel {
     static let rootPath = "/sdcard"
 
     private(set) var files: [AndroidFile] = []
+    var mediaFilter: AndroidMediaFilter = .all {
+        didSet { selectedPaths.formIntersection(visibleFiles.map(\.path)) }
+    }
+    var visibleFiles: [AndroidFile] { files.filter(mediaFilter.includes) }
+    var selectedFiles: [AndroidFile] {
+        visibleFiles.filter { !$0.isOpenable && selectedPaths.contains($0.path) }
+    }
     private(set) var path = rootPath
     private(set) var isLoading = false
     private(set) var errorMessage: String?
@@ -38,8 +45,9 @@ final class AndroidBrowserModel {
 
     private let service: AndroidFileService
 
-    init(serial: String) {
+    init(serial: String, initialFiles: [AndroidFile] = []) {
         service = AndroidFileService(serial: serial)
+        files = initialFiles
     }
 
     /// Yol çubuğunun parçaları: görünen ad ve o ada tıklanınca gidilecek yol.
@@ -76,6 +84,7 @@ final class AndroidBrowserModel {
     func load(path newPath: String? = nil) {
         if let newPath, newPath != path {
             selectedPaths = []
+            mediaFilter = .all
             thumbnails = [:]
             pendingThumbnails = []
         }
@@ -86,6 +95,7 @@ final class AndroidBrowserModel {
         _Concurrency.Task { @MainActor in
             do {
                 files = try await service.list(path: path)
+                selectedPaths.formIntersection(visibleFiles.map(\.path))
                 storage = try? await service.storage(path: path)
             } catch {
                 files = []
@@ -115,32 +125,73 @@ final class AndroidBrowserModel {
     /// Seçilen dosyayı Mac'e indirir; nereye kaydedileceğini kullanıcı
     /// seçiyor.
     func download(_ file: AndroidFile) {
+        chooseDownloadDestination(for: [file])
+    }
+
+    func downloadSelected() {
+        chooseDownloadDestination(for: selectedFiles)
+    }
+
+    private func chooseDownloadDestination(for targets: [AndroidFile]) {
+        guard !targets.isEmpty, busyMessage == nil else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.prompt = L10n.androidSaveHere
-        panel.message = L10n.androidChooseDestination(file.name)
+        panel.message = targets.count == 1 ? L10n.androidChooseDestination(targets[0].name)
+            : L10n.s("\(targets.count) dosyanın kaydedileceği klasörü seç.",
+                     "Choose where to save \(targets.count) files.",
+                     "Выберите папку для сохранения файлов: \(targets.count).")
 
         guard panel.runModal() == .OK, let destination = panel.url else { return }
-        busyMessage = L10n.androidDownloading(file.name)
+        busyMessage = L10n.androidDownloading(targets[0].name)
         statusMessage = nil
-        transfer = AndroidTransfer(name: file.name, done: 0, total: file.size)
+        errorMessage = nil
+        batch = AndroidBatch(index: 1, count: targets.count, completedBytes: 0,
+                             totalBytes: targets.reduce(0) { $0 + $1.size })
 
         _Concurrency.Task { @MainActor in
-            let target = destination.appending(path: file.name)
+            var saved: [URL] = []
             do {
-                try await service.pull(file, to: target) { [weak self] progress in
-                    self?.transfer = progress
+                for (index, file) in targets.enumerated() {
+                    batch?.index = index + 1
+                    busyMessage = L10n.androidDownloading(file.name)
+                    transfer = AndroidTransfer(name: file.name, done: 0, total: file.size)
+                    let target = try await AndroidFileExport.save(file, to: destination) { [service] file, url in
+                        try await service.pull(file, to: url) { [weak self] progress in
+                            self?.transfer = progress
+                        }
+                    }
+                    saved.append(target)
+                    selectedPaths.remove(file.path)
+                    batch?.completedBytes += file.size
                 }
-                statusMessage = L10n.androidSavedTo(file.name, destination.lastPathComponent)
-                NSWorkspace.shared.activateFileViewerSelecting([target])
             } catch {
                 errorMessage = error.localizedDescription
             }
+            if !saved.isEmpty {
+                statusMessage = L10n.s(
+                    "\(saved.count) / \(targets.count) dosya “\(destination.lastPathComponent)” klasörüne kaydedildi.",
+                    "Saved \(saved.count) of \(targets.count) files to “\(destination.lastPathComponent)”.",
+                    "Сохранено \(saved.count) из \(targets.count) файлов в «\(destination.lastPathComponent)».")
+                NSWorkspace.shared.activateFileViewerSelecting(saved)
+            }
             busyMessage = nil
             transfer = nil
+            batch = nil
         }
+    }
+
+    /// One drag session exports each selected file as an individual file.
+    /// The exporter serializes ADB reads so a large selection cannot launch
+    /// dozens of competing transfers to the phone.
+    func dragItems(for paths: [String]) -> [AndroidDraggedFile] {
+        guard busyMessage == nil else { return [] }
+        let wanted = Set(paths)
+        let targets = visibleFiles.filter { !$0.isOpenable && wanted.contains($0.path) }
+        let exporter = AndroidDragExportSession(service: service)
+        return targets.map { AndroidDraggedFile(file: $0, exporter: exporter) }
     }
 
     /// Sürükleyip bırakmak için: dosyayı geçici bir klasöre indirir ve
@@ -173,24 +224,49 @@ final class AndroidBrowserModel {
         guard !urls.isEmpty else { return }
         statusMessage = nil
 
-        // Toplam boyut baştan biliniyor: tek dosyanın çubuğu on dosyalık
-        // bir gönderimde "ne kadar kaldı" sorusunu cevaplamıyor.
-        let sizes = urls.map { url in
-            (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? UInt64) ?? nil
-        }
-        batch = AndroidBatch(
-            index: 1, count: urls.count,
-            completedBytes: 0,
-            totalBytes: sizes.compactMap { $0 }.reduce(0, +)
-        )
+        busyMessage = urls.count == 1
+            ? L10n.androidUploading(urls[0].lastPathComponent)
+            : L10n.androidUploadingCount(urls.count)
 
         _Concurrency.Task { @MainActor in
             var installed: [String] = []
             var copied: [String] = []
             do {
-                for (offset, url) in urls.enumerated() {
-                    batch?.index = offset + 1
-                    let size = sizes[offset] ?? nil
+                // Toplam boyut baştan biliniyor: tek dosyanın çubuğu on
+                // dosyalık bir gönderimde "ne kadar kaldı" sorusunu
+                // cevaplamıyor. Klasörler de dosya dosya sayılıyor.
+                var groups: [[AndroidUploadItem]] = []
+                for url in urls { groups.append(try await AndroidUploadItem.expand(url)) }
+                let items = groups.flatMap { $0 }
+                batch = AndroidBatch(
+                    index: 0, count: items.count,
+                    completedBytes: 0,
+                    totalBytes: items.reduce(0) { $0 + $1.size }
+                )
+
+                for (url, group) in zip(urls, groups) {
+                    if group[0].relativePath != nil {
+                        busyMessage = L10n.androidUploading(url.lastPathComponent)
+                        let folder = await service.folderDestination(
+                            named: url.lastPathComponent, in: path)
+                        for item in group {
+                            batch?.index += 1
+                            transfer = AndroidTransfer(
+                                name: item.url.lastPathComponent, done: 0, total: item.size)
+                            try await service.push(
+                                item.url, toPath: folder + "/" + (item.relativePath ?? "")
+                            ) { [weak self] progress in
+                                self?.transfer = progress
+                            }
+                            batch?.completedBytes += item.size
+                            transfer = nil
+                        }
+                        copied.append(url.lastPathComponent)
+                        continue
+                    }
+
+                    batch?.index += 1
+                    let size = group[0].size
 
                     // APK'ler yüklenmek yerine kuruluyor: telefona kopyalanan
                     // bir APK kendiliğinden kurulmuyor, kullanıcı da bunu
@@ -222,7 +298,7 @@ final class AndroidBrowserModel {
 
                     // Biten dosya toplama ekleniyor; sıradakinin çubuğu
                     // sıfırdan değil, kalınan yerden devam ediyor.
-                    batch?.completedBytes += size ?? 0
+                    batch?.completedBytes += size
                     transfer = nil
                 }
                 load()
@@ -274,7 +350,7 @@ final class AndroidBrowserModel {
     var pendingBulkDelete = false
 
     func toggleSelection(_ file: AndroidFile) {
-        guard !file.isOpenable else { return }
+        guard !file.isOpenable, mediaFilter.includes(file) else { return }
         if selectedPaths.contains(file.path) {
             selectedPaths.remove(file.path)
         } else {
@@ -283,13 +359,13 @@ final class AndroidBrowserModel {
     }
 
     func selectAll() {
-        selectedPaths = Set(files.filter { !$0.isOpenable }.map(\.path))
+        selectedPaths = Set(visibleFiles.filter { !$0.isOpenable }.map(\.path))
     }
 
     func deselectAll() { selectedPaths = [] }
 
     func confirmBulkDelete() {
-        let targets = files.filter { selectedPaths.contains($0.path) }
+        let targets = selectedFiles
         pendingBulkDelete = false
         guard !targets.isEmpty else { return }
         busyMessage = L10n.s(

@@ -16,6 +16,7 @@ struct MenuBarItemView: View {
 
     var body: some View {
         content
+            .font(.app(.body))
             .frame(height: Self.height)
             .padding(.horizontal, 3)
             .fixedSize()
@@ -182,9 +183,11 @@ struct MenuBarItemView: View {
         // MARK: Batarya
         case .batteryLevelBar:
             MenuBarBatteryGlyph(
-                fraction: Double(snapshot.battery.chargePercent) / 100,
-                isCharging: snapshot.battery.isCharging,
-                color: batteryTint
+                percent: snapshot.battery.isPresent ? snapshot.battery.chargePercent : nil,
+                symbol: snapshot.battery.pluggedInDrain != nil
+                    ? "exclamationmark" : snapshot.battery.isCharging ? "bolt.fill" : nil,
+                // Sistem simgesi gibi: şarjı renk değil şimşek anlatıyor.
+                color: snapshot.battery.isCharging ? .primary : batteryTint
             )
 
         case .batteryPercent:
@@ -263,6 +266,7 @@ struct MenuBarItemView: View {
     private var batteryTint: Color {
         if snapshot.battery.isCharging { return SystemPalette.positive }
         if snapshot.battery.chargePercent <= 20 { return SystemPalette.danger }
+        if snapshot.battery.pluggedInDrain != nil { return SystemPalette.warning }
         return .primary
     }
 
@@ -577,36 +581,70 @@ private struct MenuBarBadge: View {
     }
 }
 
-/// Yatay batarya simgesi — sistemin kendi göstergesine benzesin diye
-/// uçta bir de tırnak var.
+/// Yatay batarya simgesi — sistemin kendi göstergesi gibi yüzde içinde.
+///
+/// Yazı dolu kısımda oyuk, boş kısımda düz: tek renk yazı, doluluk
+/// sınırının bir yanında mutlaka okunmaz kalıyordu.
 private struct MenuBarBatteryGlyph: View {
-    let fraction: Double
-    let isCharging: Bool
-    var color: Color = .primary
+    /// Batarya okunamıyorsa nil.
+    let percent: Int?
+    /// Rakamın yanındaki işaret: şarj şimşeği ya da güç yetmiyor ünlemi.
+    let symbol: String?
+    let color: Color
+
+    /// Apple'ın menü çubuğundaki pilinden ölçüldü.
+    private static let size = CGSize(width: 23, height: 12)
 
     var body: some View {
         HStack(spacing: 1) {
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.45), lineWidth: 1)
+            ZStack {
+                // Boş kısım maskeli: altta kalan yazı oyuktan görünüp
+                // rakamı siliyordu.
+                ZStack {
+                    Color.primary.opacity(0.28)
+                    label
+                }
+                .mask(alignment: .trailing) {
+                    Rectangle().frame(width: Self.size.width - filledWidth)
+                }
 
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .fill(color)
-                    .frame(width: max(16 * min(max(fraction, 0), 1), 1))
-                    .padding(1.5)
-
-                if isCharging {
-                    Image(systemName: "bolt.fill")
-                        .font(.system(size: 7))
-                        .foregroundStyle(.primary)
-                        .frame(width: 19)
+                ZStack {
+                    color
+                    label.blendMode(.destinationOut)
+                }
+                .compositingGroup()
+                .mask(alignment: .leading) {
+                    Rectangle().frame(width: filledWidth)
                 }
             }
-            .frame(width: 19, height: 11)
+            .frame(width: Self.size.width, height: Self.size.height)
+            .clipShape(RoundedRectangle(cornerRadius: 3.8, style: .continuous))
 
-            RoundedRectangle(cornerRadius: 0.5)
+            UnevenRoundedRectangle(bottomTrailingRadius: 1.4, topTrailingRadius: 1.4)
                 .fill(Color.primary.opacity(0.45))
-                .frame(width: 1.5, height: 4)
+                .frame(width: 1.4, height: 4)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L10n.batteryLabel)
+        .accessibilityValue(percent.map { "\($0)%" } ?? "—")
+    }
+
+    private var filledWidth: CGFloat {
+        Self.size.width * min(max(Double(percent ?? 0) / 100, 0), 1)
+    }
+
+    private var label: some View {
+        HStack(spacing: 0.5) {
+            Text(percent.map(String.init) ?? "—")
+                // Üç hane ve işaret aynı gövdeye ancak böyle sığıyor.
+                .font(.system(size: percent == 100 && symbol != nil ? 8.5 : 10, weight: .medium))
+                .tracking(-0.2)
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 6, weight: .semibold))
+            }
+        }
+        .foregroundStyle(.primary)
+        .fixedSize()
     }
 }

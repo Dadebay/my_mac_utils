@@ -31,14 +31,14 @@ struct SpeedTestSection: View {
     private var wideBody: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(L10n.speedTestTitle)
-                .font(.app(size: 17, weight: .semibold))
+                .font(.app(.bodyLarge, weight: .semibold))
 
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: 24) {
                     gaugeStack
                     connectionColumn
                 }
-                .frame(minWidth: 520)
+                .frame(minWidth: 520, idealWidth: 520)
 
                 VStack(alignment: .leading, spacing: 18) {
                     gaugeStack

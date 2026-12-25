@@ -2,6 +2,7 @@ import AppKit
 import AudioToolbox
 import CoreAudio
 import Foundation
+import GlassDoKit
 
 /// Bir ses cihazı — çıkış (hoparlör/kulaklık) ya da giriş (mikrofon).
 struct AudioDevice: Identifiable, Equatable, Sendable {
@@ -11,19 +12,21 @@ struct AudioDevice: Identifiable, Equatable, Sendable {
     var isDefault: Bool
 }
 
-/// O anda ses çalan bir uygulama.
+/// Ses sistemine bağlı bir uygulama.
 ///
 /// macOS'un **normal** ses sistemi uygulama başına seviye sunmuyor —
 /// `kAudioProcessProperty*` yalnızca PID, bundle kimliği ve "çalıyor mu"
 /// bilgisini veriyor. Ama macOS 14.2+'ın Core Audio **process tap** API'si
 /// (genel, dokümante edilmiş) bunu gerçekten mümkün kılıyor: bkz.
-/// `PerAppVolumeController`. `processObjectID`, o API'nin tap kurmak için
-/// istediği kimlik — `id` (pid) değil.
+/// `PerAppVolumeController`. `processObjectIDs`, o API'nin tap kurmak için
+/// istediği kimlikler. Birden çok olabiliyor: tarayıcılar
+/// sesi yardımcı süreçlerden çalıyor, hepsi asıl uygulamada toplanıyor.
 struct AudioPlayingApp: Identifiable, Equatable, Sendable {
-    let id: pid_t
+    /// Uygulama paketinin yolu.
+    let id: String
     let name: String
-    let bundleIdentifier: String?
-    let processObjectID: AudioObjectID
+    var processObjectIDs: [AudioObjectID]
+    var isPlaying: Bool
 }
 
 /// Sistem ses çıkışını, girişini ve o anda ses çalan uygulamaları okur.
@@ -40,12 +43,20 @@ final class AudioDeviceController {
 
     private(set) var outputDevices: [AudioDevice] = []
     private(set) var inputDevices: [AudioDevice] = []
-    private(set) var playingApps: [AudioPlayingApp] = []
+    private var audioApps: [AudioPlayingApp] = []
+
+    /// Çalanlar ve — susmuş olsalar bile geri alınabilsin diye — seviyesi
+    /// değiştirilmiş olanlar.
+    var playingApps: [AudioPlayingApp] {
+        audioApps.filter { $0.isPlaying || PerAppVolumeController.shared.isAdjusted($0.id) }
+    }
 
     /// 0…1. Cihaz seviye ayarını desteklemiyorsa (bazı HDMI/dijital
     /// çıkışlar) `nil` — kayan çubuk yerine açıklama gösterilir.
     private(set) var outputVolume: Double?
     private(set) var isOutputMuted = false
+    /// Mikrofon seviyesi, 0…1; ayarlanamıyorsa `nil`.
+    private(set) var inputVolume: Double?
 
     private var subscribers = 0
     /// Blok da saklanıyor: `AudioObjectRemovePropertyListenerBlock` dinleyiciyi
@@ -53,11 +64,13 @@ final class AudioDeviceController {
     /// hiçbir şeyi kaldırmaz — eskiler birikir ve her değişiklikte hepsi
     /// birden ateşlenir.
     private var listeners: [(object: AudioObjectID, address: AudioObjectPropertyAddress, block: AudioObjectPropertyListenerBlock)] = []
-    /// Cihaza özel dinleyicilerin (seviye, sessiz) bağlı olduğu çıkış.
-    /// Varsayılan çıkış değişmediği sürece yeniden kurulmaları gerekmiyor.
+    /// Cihaza özel dinleyicilerin (seviye, sessiz) bağlı olduğu çıkış/giriş.
+    /// Varsayılan değişmediği sürece yeniden kurulmaları gerekmiyor.
     private var listenedOutputDevice: AudioObjectID?
-    /// Ses çalan uygulama listesi bildirimle gelmiyor; yalnızca panel
-    /// açıkken ve seyrek yoklanıyor.
+    private var listenedInputDevice: AudioObjectID?
+    private var listenedProcesses: Set<AudioObjectID> = []
+    /// Çalma değişimleri bildirimle geliyor; seyrek yoklama yalnızca
+    /// kaçırılan bir bildirime karşı.
     private var pollTask: _Concurrency.Task<Void, Never>?
     private static let pollInterval: Duration = .seconds(3)
 
@@ -71,8 +84,8 @@ final class AudioDeviceController {
 
         refreshDevices()
         refreshVolume()
-        refreshPlayingApps()
         installListeners()
+        refreshPlayingApps()
 
         pollTask = _Concurrency.Task { [weak self] in
             while !_Concurrency.Task.isCancelled {
@@ -109,6 +122,17 @@ final class AudioDeviceController {
         }
     }
 
+    func setInputVolume(_ value: Double) {
+        guard let device = defaultDevice(scope: .input) else { return }
+        var scalar = Float32(min(max(value, 0), 1))
+        var address = Self.inputVolumeAddress
+        if AudioObjectSetPropertyData(
+            device, &address, 0, nil, UInt32(MemoryLayout<Float32>.size), &scalar
+        ) == noErr {
+            inputVolume = Double(scalar)
+        }
+    }
+
     func setOutputMuted(_ muted: Bool) {
         guard let device = defaultDevice(scope: .output) else { return }
         var value: UInt32 = muted ? 1 : 0
@@ -135,6 +159,7 @@ final class AudioDeviceController {
     func selectInputDevice(_ device: AudioDevice) {
         setDefaultDevice(device.id, selector: kAudioHardwarePropertyDefaultInputDevice)
         refreshDevices()
+        refreshVolume()
     }
 
     private func setDefaultDevice(_ id: AudioObjectID, selector: AudioObjectPropertySelector) {
@@ -149,7 +174,10 @@ final class AudioDeviceController {
     // MARK: - Okuma
 
     private func refreshDevices() {
-        let all = Self.deviceIDs()
+        let all = Self.deviceIDs().filter {
+            Self.stringValue($0, kAudioDevicePropertyDeviceUID)?
+                .hasPrefix(PerAppVolumeController.deviceUIDPrefix) != true
+        }
         let defaultOutput = defaultDevice(scope: .output)
         let defaultInput = defaultDevice(scope: .input)
 
@@ -166,25 +194,28 @@ final class AudioDeviceController {
         }
     }
 
+    private static func readVolume(_ device: AudioObjectID, _ address: AudioObjectPropertyAddress) -> Double? {
+        var address = address
+        guard AudioObjectHasProperty(device, &address) else { return nil }
+        var scalar = Float32(0)
+        var size = UInt32(MemoryLayout<Float32>.size)
+        return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &scalar) == noErr
+            ? Double(scalar)
+            : nil
+    }
+
     private func refreshVolume() {
+        inputVolume = defaultDevice(scope: .input).flatMap { Self.readVolume($0, Self.inputVolumeAddress) }
+
         guard let device = defaultDevice(scope: .output) else {
             outputVolume = nil
             isOutputMuted = false
             return
         }
 
-        var address = Self.virtualMainVolumeAddress
-        if AudioObjectHasProperty(device, &address) {
-            var scalar = Float32(0)
-            var size = UInt32(MemoryLayout<Float32>.size)
-            outputVolume = AudioObjectGetPropertyData(device, &address, 0, nil, &size, &scalar) == noErr
-                ? Double(scalar)
-                : nil
-        } else {
-            // Dijital çıkışların çoğunda seviye kaynakta değil, cihazda
-            // ayarlanıyor; uydurma bir çubuk göstermek yanlış olurdu.
-            outputVolume = nil
-        }
+        // Dijital çıkışların çoğunda seviye kaynakta değil, cihazda
+        // ayarlanıyor (`nil`); uydurma bir çubuk göstermek yanlış olurdu.
+        outputVolume = Self.readVolume(device, Self.virtualMainVolumeAddress)
 
         var muteAddress = Self.address(
             kAudioDevicePropertyMute, scope: kAudioObjectPropertyScopeOutput
@@ -200,15 +231,15 @@ final class AudioDeviceController {
         }
     }
 
-    /// O anda çıkışa ses veren süreçler. GlassDo'nun kendisi listede
-    /// görünmüyor — kullanıcı için bilgi taşımıyor.
-    private func refreshPlayingApps() {
+    /// Ses sistemine bağlı süreçler, asıl uygulamalarında toplanmış olarak.
+    /// GlassDo'nun kendisi listede yok — kullanıcı için bilgi taşımıyor.
+    func refreshPlayingApps() {
         var address = Self.address(kAudioHardwarePropertyProcessObjectList)
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(
             AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size
         ) == noErr, size > 0 else {
-            playingApps = []
+            updateApps([])
             return
         }
 
@@ -217,32 +248,67 @@ final class AudioDeviceController {
         guard AudioObjectGetPropertyData(
             AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &objects
         ) == noErr else {
-            playingApps = []
+            updateApps([])
             return
         }
+        listenToProcesses(Set(objects))
 
         let ownPID = ProcessInfo.processInfo.processIdentifier
-        var seen = Set<pid_t>()
-        var apps: [AudioPlayingApp] = []
+        var apps: [String: AudioPlayingApp] = [:]
 
         for object in objects {
-            guard Self.boolValue(object, kAudioProcessPropertyIsRunningOutput) else { continue }
-            guard let pid = Self.pid(of: object), pid != ownPID, seen.insert(pid).inserted else { continue }
+            guard let pid = Self.pid(of: object), pid != ownPID,
+                  let path = Self.hostAppPath(of: pid) else { continue }
 
-            let running = NSRunningApplication(processIdentifier: pid)
-            let bundleID = Self.stringValue(object, kAudioProcessPropertyBundleID)
-            // Adı olmayan arka plan sesleri (coreaudiod yardımcıları)
-            // kullanıcıya bir şey anlatmıyor.
-            guard let name = running?.localizedName ?? bundleID else { continue }
-
-            apps.append(AudioPlayingApp(id: pid, name: name, bundleIdentifier: bundleID, processObjectID: object))
+            let isPlaying = Self.boolValue(object, kAudioProcessPropertyIsRunningOutput)
+            var app = apps[path] ?? AudioPlayingApp(
+                id: path,
+                name: FileManager.default.displayName(atPath: path).replacingOccurrences(of: ".app", with: ""),
+                processObjectIDs: [], isPlaying: false
+            )
+            app.processObjectIDs.append(object)
+            app.isPlaying = app.isPlaying || isPlaying
+            apps[path] = app
         }
 
-        playingApps = apps.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        // Kapanmış bir uygulamanın tap oturumu açık kalmasın — aggregate
-        // device ve tap, sürecin kendisi yokken de teknik olarak yaşamaya
-        // devam eder.
-        PerAppVolumeController.shared.pruneSessions(activePIDs: Set(apps.map(\.id)))
+        updateApps(apps.values.map { app in
+            var app = app
+            app.processObjectIDs.sort()
+            return app
+        }.sorted {
+            let order = $0.name.localizedCaseInsensitiveCompare($1.name)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        })
+    }
+
+    private func updateApps(_ apps: [AudioPlayingApp]) {
+        if apps != audioApps { audioApps = apps }
+        PerAppVolumeController.shared.reconcile(with: apps)
+    }
+
+    private static let responsibleFunction = dlsym(
+        UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid"
+    ).map { unsafeBitCast($0, to: (@convention(c) (pid_t) -> pid_t).self) }
+
+    /// Sesi çalan sürecin ait olduğu uygulama paketi. Önce sürecin kendi
+    /// yolu: Chrome'u bir komut satırı aracı başlattıysa "sorumlu süreç" o
+    /// araç oluyor. Safari'nin ses süreci ise sistemin WebKit'inde yaşıyor;
+    /// onu yalnızca sorumlu süreç asıl uygulamaya bağlıyor (genel API'si yok).
+    private static func hostAppPath(of pid: pid_t) -> String? {
+        for candidate in [pid, responsibleFunction?(pid) ?? -1] where candidate > 0 {
+            // Dock'taki bir uygulama başka bir paketin içinde de olsa
+            // (Xcode'daki Simulator) kendisi olarak görünsün.
+            if let running = NSRunningApplication(processIdentifier: candidate),
+               running.activationPolicy == .regular, let url = running.bundleURL {
+                return url.path
+            }
+            var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+            let length = proc_pidpath(candidate, &buffer, UInt32(buffer.count))
+            guard length > 0 else { continue }
+            let path = String(decoding: buffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            if let host = AppVolume.hostAppPath(forPath: path) { return host }
+        }
+        return nil
     }
 
     private enum DeviceScope { case output, input }
@@ -269,45 +335,81 @@ final class AudioDeviceController {
     private func installListeners() {
         let system = AudioObjectID(kAudioObjectSystemObject)
         let systemSelectors: [AudioObjectPropertySelector] = [
-            kAudioHardwarePropertyDevices,
             kAudioHardwarePropertyDefaultOutputDevice,
             kAudioHardwarePropertyDefaultInputDevice,
         ]
         for selector in systemSelectors {
-            addListener(system, Self.address(selector))
+            addListener(system, Self.address(selector)) { controller in
+                controller.refreshAll()
+                // Kısılmış uygulamalar yeni çıkışa taşınsın.
+                controller.refreshPlayingApps()
+            }
         }
+        // Burada uygulamalar eşitlenmiyor: kendi geçici aygıtlarımız da bu
+        // bildirimi üretiyor, başarısız bir kurulum kendini tetiklerdi.
+        addListener(system, Self.address(kAudioHardwarePropertyDevices)) { $0.refreshAll() }
+        addListener(system, Self.address(kAudioHardwarePropertyProcessObjectList)) { $0.refreshPlayingApps() }
 
-        installOutputDeviceListeners()
+        installDeviceListeners()
     }
 
-    /// Seviye ve sessiz dinleyicileri o anki varsayılan çıkışa bağlı.
-    /// Yalnızca çıkış gerçekten değiştiğinde yeniden kuruluyorlar — her
+    /// `IsRunningOutput` başlangıçta bildirim göndermiyor, `IsRunning`
+    /// gönderiyor.
+    private func listenToProcesses(_ processes: Set<AudioObjectID>) {
+        guard subscribers > 0 else { return }
+        for gone in listenedProcesses.subtracting(processes) { removeListeners(matching: gone) }
+        for new in processes.subtracting(listenedProcesses) {
+            for selector in [kAudioProcessPropertyIsRunning, kAudioProcessPropertyIsRunningOutput] {
+                addListener(new, Self.address(selector)) { $0.refreshPlayingApps() }
+            }
+        }
+        listenedProcesses = processes
+    }
+
+    private func refreshAll() {
+        refreshDevices()
+        refreshVolume()
+        // Varsayılan çıkış değiştiyse cihaza bağlı dinleyiciler
+        // yanlış nesneye bakıyor; yalnızca onlar taşınıyor.
+        installDeviceListeners()
+    }
+
+    /// Seviye ve sessiz dinleyicileri o anki varsayılan cihazlara bağlı.
+    /// Yalnızca cihaz gerçekten değiştiğinde yeniden kuruluyorlar — her
     /// bildirimde hepsini söküp takmak, dinleyicilerin katlanarak
     /// çoğalmasına yol açıyordu.
-    private func installOutputDeviceListeners() {
-        let device = defaultDevice(scope: .output)
-        guard device != listenedOutputDevice else { return }
+    private func installDeviceListeners() {
+        let output = defaultDevice(scope: .output)
+        let input = defaultDevice(scope: .input)
+        guard output != listenedOutputDevice || input != listenedInputDevice else { return }
 
-        if let previous = listenedOutputDevice {
+        // Çıkış ve giriş aynı cihaz olabilir; ikisi birlikte yenileniyor.
+        for previous in [listenedOutputDevice, listenedInputDevice].compactMap({ $0 }) {
             removeListeners(matching: previous)
         }
-        listenedOutputDevice = device
+        listenedOutputDevice = output
+        listenedInputDevice = input
 
-        guard let device else { return }
-        addListener(device, Self.virtualMainVolumeAddress)
-        addListener(device, Self.address(kAudioDevicePropertyMute, scope: kAudioObjectPropertyScopeOutput))
+        if let output {
+            addListener(output, Self.virtualMainVolumeAddress) { $0.refreshAll() }
+            addListener(output, Self.address(kAudioDevicePropertyMute, scope: kAudioObjectPropertyScopeOutput)) {
+                $0.refreshAll()
+            }
+        }
+        if let input {
+            addListener(input, Self.inputVolumeAddress) { $0.refreshAll() }
+        }
     }
 
-    private func addListener(_ object: AudioObjectID, _ address: AudioObjectPropertyAddress) {
+    private func addListener(
+        _ object: AudioObjectID, _ address: AudioObjectPropertyAddress,
+        onChange: @escaping @MainActor (AudioDeviceController) -> Void
+    ) {
         var address = address
         let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.refreshDevices()
-                self.refreshVolume()
-                // Varsayılan çıkış değiştiyse cihaza bağlı dinleyiciler
-                // yanlış nesneye bakıyor; yalnızca onlar taşınıyor.
-                self.installOutputDeviceListeners()
+                onChange(self)
             }
         }
         if AudioObjectAddPropertyListenerBlock(object, &address, DispatchQueue.main, block) == noErr {
@@ -324,7 +426,11 @@ final class AudioDeviceController {
             )
         }
         listeners.removeAll { object == nil || $0.object == object }
-        if object == nil { listenedOutputDevice = nil }
+        if object == nil {
+            listenedOutputDevice = nil
+            listenedInputDevice = nil
+            listenedProcesses = []
+        }
     }
 
     // MARK: - CoreAudio yardımcıları
@@ -332,6 +438,10 @@ final class AudioDeviceController {
     private static let virtualMainVolumeAddress = address(
         kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
         scope: kAudioObjectPropertyScopeOutput
+    )
+    private static let inputVolumeAddress = address(
+        kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+        scope: kAudioObjectPropertyScopeInput
     )
 
     private static func address(

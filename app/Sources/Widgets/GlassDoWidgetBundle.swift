@@ -27,6 +27,7 @@ struct SystemOverviewWidget: Widget {
             provider: SystemProvider()
         ) { entry in
             SystemOverviewWidgetView(entry: entry)
+                .font(.app(.body))
                 .containerBackground(.fill.tertiary, for: .widget)
         }
         .configurationDisplayName(s(
@@ -49,6 +50,7 @@ struct DiskWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "com.dadebay.glassdo.widget.disk", provider: SystemProvider()) { entry in
             DiskWidgetView(entry: entry)
+                .font(.app(.body))
                 .containerBackground(.fill.tertiary, for: .widget)
         }
         .configurationDisplayName(s("Disk", "Disk", "Диск"))
@@ -65,6 +67,7 @@ struct NetworkWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "com.dadebay.glassdo.widget.network", provider: SystemProvider()) { entry in
             NetworkWidgetView(entry: entry)
+                .font(.app(.body))
                 .containerBackground(.fill.tertiary, for: .widget)
         }
         .configurationDisplayName(s("Ağ Trafiği", "Network Data", "Сетевой трафик"))
@@ -81,6 +84,7 @@ struct BatteryWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "com.dadebay.glassdo.widget.battery", provider: SystemProvider()) { entry in
             BatteryWidgetView(entry: entry)
+                .font(.app(.body))
                 .containerBackground(.fill.tertiary, for: .widget)
         }
         .configurationDisplayName(s("Batarya", "Battery", "Батарея"))
@@ -97,6 +101,7 @@ struct MemoryWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "com.dadebay.glassdo.widget.memory", provider: SystemProvider()) { entry in
             MemoryWidgetView(entry: entry)
+                .font(.app(.body))
                 .containerBackground(.fill.tertiary, for: .widget)
         }
         .configurationDisplayName(s("Bellek", "Memory", "Память"))
@@ -113,6 +118,7 @@ struct ProcessorWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "com.dadebay.glassdo.widget.processor", provider: SystemProvider()) { entry in
             ProcessorWidgetView(entry: entry)
+                .font(.app(.body))
                 .containerBackground(.fill.tertiary, for: .widget)
         }
         .configurationDisplayName(s("İşlemci Sıcaklığı", "Processor Temperature", "Температура ЦП"))

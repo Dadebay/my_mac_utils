@@ -1,6 +1,9 @@
 import SwiftUI
 
 public extension Color {
+    /// Uygulama ve test hedeflerinin paylaştığı vurgu rengi.
+    static let appAccent = Color(red: 0.42, green: 0.36, blue: 0.92)
+
     init(hex: String) {
         let cleaned = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
         var value: UInt64 = 0

@@ -44,6 +44,7 @@ if [ -n "$DEV_ID" ]; then
     entitlements=""
     case "$(basename "$item")" in
       GlassDoWidgets.appex) entitlements="Config/GlassDoWidgets.entitlements" ;;
+      GlassDoFinderMenu.appex) entitlements="Config/GlassDoFinderMenu.entitlements" ;;
     esac
     if [ -n "$entitlements" ] && [ -f "$entitlements" ]; then
       codesign --force --options runtime --timestamp \

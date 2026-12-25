@@ -1,4 +1,5 @@
 import AppKit
+import FinderSync
 import GlassDoKit
 import ServiceManagement
 import SwiftUI
@@ -6,7 +7,7 @@ import SwiftUI
 // MARK: - Kategoriler
 
 enum SettingsCategory: String, CaseIterable, Identifiable {
-  case general, panelSize, railIcons, menuBar, widgets, network, alerts, windowSwitcher, about
+  case general, panelSize, railIcons, menuBar, widgets, network, about
   var id: String { rawValue }
 
   var title: String {
@@ -17,15 +18,16 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
     case .menuBar: L10n.s("Menü Çubuğu ve Ağ", "Menu Bar & Network", "Строка меню и сеть")
     case .widgets: L10n.s("Widget'lar", "Widgets", "Виджеты")
     case .network: L10n.s("Ağ", "Network", "Сеть")
-    case .alerts: L10n.s("Uyarılar", "Alerts", "Оповещения")
-    case .windowSwitcher: L10n.windowSwitcherSection
     case .about: L10n.aboutSection
     }
   }
 
   var subtitle: String {
     switch self {
-    case .general: L10n.s("Tema ve dil", "Theme and language", "Тема и язык")
+    case .general:
+      L10n.s(
+        "Görünüm, uyarılar ve pencere değiştirici", "Appearance, alerts and window switcher",
+        "Внешний вид, оповещения и переключатель окон")
     case .panelSize: L10n.s("Ölçüler, köşeler ve ikonlar", "Size, corners and icons", "Размеры, углы и значки")
     case .railIcons:
       L10n.s("Hangi ikonlar görünsün", "Which icons appear", "Какие значки отображать")
@@ -36,12 +38,6 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         "Рабочий стол и Центр уведомлений")
     case .network:
       L10n.s("Kullanım geçmişi", "Usage history", "История использования")
-    case .alerts:
-      L10n.s("Isınma ve çöp kutusu", "Heat and Trash", "Нагрев и корзина")
-    case .windowSwitcher:
-      L10n.s(
-        "⌥ + Tab ile pencere değiştirme", "Switch windows with ⌥ + Tab",
-        "Переключение окон с ⌥ + Tab")
     case .about: L10n.s("Sürüm bilgisi", "Version info", "Информация о версии")
     }
   }
@@ -54,8 +50,6 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
     case .menuBar: "menubar.rectangle"
     case .widgets: "square.grid.2x2"
     case .network: "globe"
-    case .alerts: "bell.badge"
-    case .windowSwitcher: "rectangle.on.rectangle"
     case .about: "info.circle"
     }
   }
@@ -73,13 +67,17 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
       [Color(red: 0.98, green: 0.42, blue: 0.62), Color(red: 0.82, green: 0.22, blue: 0.46)]
     case .network:
       [Color(red: 0.24, green: 0.78, blue: 0.74), Color(red: 0.10, green: 0.56, blue: 0.56)]
-    case .alerts:
-      [Color(red: 0.98, green: 0.72, blue: 0.24), Color(red: 0.86, green: 0.44, blue: 0.10)]
-    case .windowSwitcher:
-      [Color(red: 1.0, green: 0.62, blue: 0.24), Color(red: 0.9, green: 0.44, blue: 0.12)]
     case .about:
       [Color(red: 0.30, green: 0.42, blue: 0.92), Color(red: 0.20, green: 0.28, blue: 0.78)]
     }
+  }
+
+  static var alertsTitle: String { L10n.s("Uyarılar", "Alerts", "Оповещения") }
+
+  /// Kenar çubuğu aramasının eşleştirdiği adlar: "Uyarılar" ile "Pencere
+  /// Değiştirici" Genel'in bölümleri, aranınca o satır çıkmalı.
+  var searchTerms: [String] {
+    self == .general ? [title, Self.alertsTitle, L10n.windowSwitcherSection, L10n.dockPreviewSection] : [title]
   }
 
   /// Ayarların hangi bölümünden çıkıldığı. Ayarlar çoğunlukla aynı ayarı
@@ -129,44 +127,109 @@ struct GeneralSettingsSection: View {
   @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
 
   var body: some View {
-    SettingsCard(title: L10n.s("Başlangıç", "Startup", "Запуск")) {
-      HStack {
-        Text(L10n.s("Oturum açılışında başlat", "Open at login", "Открывать при входе"))
-          .font(.app(.headline))
-        Spacer(minLength: 8)
-        Toggle("", isOn: $opensAtLogin)
-          .toggleStyle(.switch)
-          .controlSize(.small)
-          .labelsHidden()
-      }
-      .padding(.vertical, 7)
-      .onChange(of: opensAtLogin) { _, enable in
-        do {
-          if enable {
-            try SMAppService.mainApp.register()
-          } else {
-            try SMAppService.mainApp.unregister()
+    SettingsColumns {
+      SettingsCard(
+        title: L10n.s("Görünüm ve başlangıç", "Appearance & startup", "Внешний вид и запуск"),
+        symbol: "paintbrush.fill"
+      ) {
+        SettingsSegmentedRow(
+          label: L10n.themeLabel,
+          selection: $themeRaw,
+          options: AppTheme.allCases.map { ($0.rawValue, $0.displayName) }
+        )
+        SettingsRowDivider()
+        SettingsSegmentedRow(
+          label: L10n.languageLabel,
+          selection: $language,
+          options: AppLanguage.allCases.map { ($0, $0.displayName) }
+        )
+        .onChange(of: language) { _, newValue in
+          LocalizationManager.shared.language = newValue
+        }
+        SettingsRowDivider()
+        SettingsToggleRow(
+          label: L10n.s("Oturum açılışında başlat", "Open at login", "Открывать при входе"),
+          isOn: $opensAtLogin
+        )
+        .onChange(of: opensAtLogin) { _, enable in
+          do {
+            if enable {
+              try SMAppService.mainApp.register()
+            } else {
+              try SMAppService.mainApp.unregister()
+            }
+          } catch {
+            opensAtLogin = SMAppService.mainApp.status == .enabled
           }
-        } catch {
-          opensAtLogin = SMAppService.mainApp.status == .enabled
         }
       }
-    }
-    SettingsCard(title: L10n.appearanceGroup) {
-      SettingsSegmentedRow(
-        label: L10n.themeLabel,
-        selection: $themeRaw,
-        options: AppTheme.allCases.map { ($0.rawValue, $0.displayName) }
-      )
-      SettingsRowDivider()
-      SettingsSegmentedRow(
-        label: L10n.languageLabel,
-        selection: $language,
-        options: AppLanguage.allCases.map { ($0, $0.displayName) }
-      )
-      .onChange(of: language) { _, newValue in
-        LocalizationManager.shared.language = newValue
+      FinderMenuSettingsCard()
+    } trailing: {
+      SettingsCard(
+        title: L10n.s("Masaüstü widget'ları", "Desktop widgets", "Виджеты рабочего стола"),
+        symbol: "square.grid.2x2.fill",
+        tint: SystemPalette.secondary
+      ) {
+        LazyVGrid(
+          columns: [GridItem(.adaptive(minimum: 150), spacing: 24)], alignment: .leading, spacing: 0
+        ) {
+          ForEach(DesktopWidgetKind.allCases) { kind in
+            SettingsToggleRow(label: kind.title, isOn: Binding(
+              get: { DesktopWidgetController.shared.isOpen(kind) },
+              set: { enabled in
+                if enabled { DesktopWidgetController.shared.open(kind) }
+                else { DesktopWidgetController.shared.close(kind) }
+              }
+            ))
+          }
+        }
+        SettingsRowDivider()
+        Button(L10n.s("Widget önizlemeleri ve kurulum", "Widget previews and setup", "Предпросмотр и настройка виджетов")) {
+          MainWindowRouter.shared.show(.settings(.widgets))
+        }
+        .buttonStyle(.plain)
+        .font(.app(.bodyLarge, weight: .medium))
+        .foregroundStyle(Color.appAccent)
+        .padding(.top, 8)
       }
+    }
+  }
+}
+
+/// Finder'ın sağ tık menüsündeki "Yeni Belge". macOS uzantıyı yalnızca
+/// kullanıcının açmasına izin veriyor; kart durumu gösterip o ekranı açıyor.
+private struct FinderMenuSettingsCard: View {
+  @State private var isEnabled = FIFinderSyncController.isExtensionEnabled
+
+  var body: some View {
+    SettingsCard(
+      title: L10n.s("Sağ tıkla yeni belge", "New document on right-click", "Новый документ по правому клику"),
+      subtitle: L10n.s(
+        "Finder'da ve masaüstünde boş alana sağ tıklayıp metin, Word veya Excel belgesi oluştur.",
+        "Right-click an empty area in Finder or on the desktop to create a text, Word or Excel document.",
+        "Щёлкните правой кнопкой по пустому месту в Finder или на рабочем столе, чтобы создать текстовый документ, Word или Excel."
+      ),
+      symbol: "doc.badge.plus",
+      tint: isEnabled ? SystemPalette.positive : SystemPalette.warning
+    ) {
+      HStack {
+        Text(isEnabled
+          ? L10n.s("Açık", "On", "Включено")
+          : L10n.s("Kapalı: açılan listede GlassDo'yu etkinleştir", "Off: turn on GlassDo in the list that opens", "Выключено: включите GlassDo в открывшемся списке"))
+          .font(.app(.body))
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 8)
+        Button(isEnabled ? L10n.s("Yönet", "Manage", "Настроить") : L10n.s("Etkinleştir", "Turn On", "Включить")) {
+          FIFinderSyncController.showExtensionManagementInterface()
+        }
+        .buttonStyle(.plain)
+        .font(.app(.bodyLarge, weight: .medium))
+        .foregroundStyle(Color.appAccent)
+      }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+      isEnabled = FIFinderSyncController.isExtensionEnabled
     }
   }
 }
@@ -174,6 +237,7 @@ struct GeneralSettingsSection: View {
 // MARK: - Panel boyutu
 
 struct PanelSizeSettingsSection: View {
+  @Environment(EdgePanelController.self) private var panelController
   @AppStorage(PanelSettings.iconScaleKey) private var iconScale = PanelSettings.defaultIconScale
   @AppStorage(PanelSettings.panelWidthKey) private var panelWidth = PanelSettings.defaultPanelWidth
   @AppStorage(PanelSettings.panelHeightKey) private var panelHeight = PanelSettings
@@ -193,6 +257,22 @@ struct PanelSizeSettingsSection: View {
           .padding(.vertical, 8)
       }
     } trailing: {
+      SettingsCard(title: L10n.s("Yerleşim", "Position", "Положение")) {
+        Picker(
+          L10n.s("Ekran kenarı", "Screen edge", "Край экрана"),
+          selection: Binding(
+            get: { panelController.edge },
+            set: { panelController.moveToEdge($0) }
+          )
+        ) {
+          Text(L10n.s("Sol", "Left", "Слева")).tag(ScreenEdge.leading)
+          Text(L10n.s("Sağ", "Right", "Справа")).tag(ScreenEdge.trailing)
+          Text(L10n.s("Üst", "Top", "Сверху")).tag(ScreenEdge.top)
+          Text(L10n.s("Alt", "Bottom", "Снизу")).tag(ScreenEdge.bottom)
+        }
+        .pickerStyle(.segmented)
+      }
+
       SettingsCard(
         title: L10n.railGroup,
         trailing: AnyView(ResetButton { PanelSettings.resetSizeDefaults() })
@@ -261,6 +341,8 @@ struct RailIconsSettingsSection: View {
   @AppStorage(PanelSettings.showProcessorIconKey) private var showProcessor = false
   @AppStorage(PanelSettings.showVolumeIconKey) private var showVolume = false
   @AppStorage(PanelSettings.showKeyboardCleanIconKey) private var showKeyboardClean = false
+  @AppStorage(PanelSettings.showWalletIconKey) private var showWallet = true
+  @AppStorage(PanelSettings.showTorrentIconKey) private var showTorrent = true
   @AppStorage(PanelSettings.showPinIconKey) private var showPin = true
   @AppStorage(PanelSettings.showWindowSwitcherIconKey) private var showWindowSwitcher = true
   @AppStorage(PanelSettings.showSettingsIconKey) private var showSettings = true
@@ -273,7 +355,7 @@ struct RailIconsSettingsSection: View {
   private var visibleCount: Int {
     [
       showTasks, showAdd, showCompleted, showFolders,
-      showMemory, showClipboard, showNetwork, showBattery, showDisk, showProcessor, showVolume, showKeyboardClean,
+      showMemory, showClipboard, showNetwork, showBattery, showDisk, showProcessor, showVolume, showKeyboardClean, showWallet, showTorrent,
       showPin, showWindowSwitcher, showSettings,
     ]
     .filter { $0 }.count
@@ -339,6 +421,10 @@ struct RailIconsSettingsSection: View {
         SettingsRowDivider()
         IconToggleRow(
           systemName: "keyboard", label: L10n.showKeyboardCleanIconLabel, isOn: $showKeyboardClean)
+        SettingsRowDivider()
+        IconToggleRow(systemName: "wallet.bifold", label: WL.walletIconLabel, isOn: $showWallet)
+        SettingsRowDivider()
+        IconToggleRow(systemName: "arrow.down.circle", label: "Torrent", isOn: $showTorrent)
 
         groupLabel(L10n.s("Eylemler", "Actions", "Действия"))
         IconToggleRow(systemName: "pin", label: L10n.showPinIconLabel, isOn: $showPin)
@@ -384,6 +470,9 @@ struct NetworkSettingsSection: View {
       // altındaki durum satırı eski hâlinde kalmasın.
       .task { agent.refreshStatus() }
       .onChange(of: agent.isEnabled) { _, _ in agent.refreshStatus() }
+      .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+        agent.refreshStatus()
+      }
   }
 
   private var content: some View {
@@ -428,6 +517,15 @@ struct NetworkSettingsSection: View {
             .toggleStyle(.switch)
             .controlSize(.small)
             .labelsHidden()
+          }
+
+          if agent.isEnabled && (agent.status == .notFound || agent.status == .notRegistered) {
+            Button(L10n.s("Arka plan ölçümünü yeniden etkinleştir",
+                          "Re-enable background measurement",
+                          "Повторно включить фоновое измерение")) {
+              agent.setEnabled(true)
+            }
+            .buttonStyle(.bordered)
           }
 
           if agent.status == .requiresApproval {
@@ -605,6 +703,7 @@ struct WindowSwitcherSettingsSection: View {
     WindowSwitcherSettings.defaultFadeOutEnabled
   @AppStorage(WindowSwitcherSettings.fadeInPreviewEnabledKey) private var fadeInPreviewEnabled =
     WindowSwitcherSettings.defaultFadeInPreviewEnabled
+  @AppStorage(WindowSwitcherSettings.dockPreviewEnabledKey) private var dockPreviewEnabled = true
 
   private var currentModifier: SwitcherModifier {
     SwitcherModifier(rawValue: modifierRaw) ?? .option
@@ -620,6 +719,7 @@ struct WindowSwitcherSettingsSection: View {
           "Hold \(currentModifier.symbol), press \(triggerKeyLabel) — release to bring the selected window forward",
           "Удерживайте \(currentModifier.symbol), нажмите \(triggerKeyLabel) — отпустите, чтобы выбранное окно вышло на передний план"
         ),
+        symbol: "command",
         trailing: AnyView(ResetButton { resetShortcutDefaults() })
       ) {
         SettingsSegmentedRow(
@@ -689,9 +789,31 @@ struct WindowSwitcherSettingsSection: View {
         }
         .padding(.vertical, 8)
       }
+
+      SettingsCard(
+        title: L10n.dockPreviewSection,
+        subtitle: L10n.s(
+          "Fareyi Dock'ta çalışan bir uygulamanın simgesine getirince açık pencereleri görünür",
+          "Hover a running app’s Dock icon to see its open windows",
+          "Наведите указатель на значок запущенного приложения в Dock, чтобы увидеть его открытые окна"
+        ),
+        symbol: "dock.rectangle"
+      ) {
+        SettingsToggleRow(
+          label: L10n.s(
+            "Pencere önizlemelerini göster", "Show window previews", "Показывать предпросмотр окон"),
+          isOn: $dockPreviewEnabled
+        )
+        .onChange(of: dockPreviewEnabled) { _, isEnabled in
+          controller.dockPreviewSettingChanged(isEnabled: isEnabled)
+          refreshPermissions()
+        }
+      }
     } trailing: {
       SettingsCard(
         title: L10n.s("Animasyonlar", "Animations", "Анимации"),
+        symbol: "wand.and.stars",
+        tint: SystemPalette.secondary,
         trailing: AnyView(ResetButton { resetAnimationDefaults() })
       ) {
         ValueSlider(
@@ -705,7 +827,7 @@ struct WindowSwitcherSettingsSection: View {
 
         SettingsRowDivider()
 
-        animationToggleRow(
+        SettingsToggleRow(
           label: L10n.s(
             "Kaybolma animasyonu", "Fade out animation of Switcher",
             "Анимация исчезновения переключателя"),
@@ -714,7 +836,7 @@ struct WindowSwitcherSettingsSection: View {
 
         SettingsRowDivider()
 
-        animationToggleRow(
+        SettingsToggleRow(
           label: L10n.s(
             "Önizlemenin belirme animasyonu", "Fade in animation of Preview",
             "Анимация появления предпросмотра"),
@@ -724,6 +846,8 @@ struct WindowSwitcherSettingsSection: View {
 
       SettingsCard(
         title: L10n.s("İzinler", "Permissions", "Разрешения"),
+        symbol: "lock.shield.fill",
+        tint: SystemPalette.positive,
         trailing: AnyView(
           Button {
             refreshPermissions()
@@ -731,17 +855,21 @@ struct WindowSwitcherSettingsSection: View {
             Image(systemName: "arrow.clockwise")
               .font(.system(size: 10, weight: .semibold))
               .foregroundStyle(.secondary)
+              .frame(width: 24, height: 24)
+              .background(Circle().fill(Color.primary.opacity(0.08)))
           }
           .buttonStyle(.plain)
+          .help(L10n.s("Yenile", "Refresh", "Обновить"))
+          .accessibilityLabel(L10n.s("Yenile", "Refresh", "Обновить"))
         )
       ) {
         permissionRow(
           granted: accessibilityGranted,
           title: L10n.s("Erişilebilirlik", "Accessibility", "Специальные возможности"),
           subtitle: L10n.s(
-            "Global ⌥+Tab yakalamak için gerekli",
-            "Required to capture ⌥+Tab globally",
-            "Требуется для глобального перехвата ⌥+Tab"
+            "Global ⌥+Tab yakalamak ve Dock önizlemesi için gerekli",
+            "Required to capture ⌥+Tab globally and for Dock previews",
+            "Требуется для глобального перехвата ⌥+Tab и предпросмотра в Dock"
           )
         )
         SettingsRowDivider()
@@ -773,14 +901,16 @@ struct WindowSwitcherSettingsSection: View {
           }
 
           Button {
-            controller.openAccessibilitySettings()
+            if accessibilityGranted && !screenRecordingGranted {
+              controller.openScreenRecordingSettings()
+            } else {
+              controller.openAccessibilitySettings()
+            }
           } label: {
             Text(
-              L10n.s(
-                "Sistem Ayarları'nı Aç",
-                "Open System Settings",
-                "Открыть системные настройки"
-              )
+              accessibilityGranted && !screenRecordingGranted
+                ? L10n.s("Ekran Kaydı Ayarlarını Aç", "Open Screen Recording Settings", "Открыть настройки записи экрана")
+                : L10n.s("Sistem Ayarları'nı Aç", "Open System Settings", "Открыть системные настройки")
             )
             .font(.app(.bodyLarge, weight: .medium))
           }
@@ -869,7 +999,9 @@ struct WindowSwitcherSettingsSection: View {
           .buttonStyle(.plain)
           .foregroundStyle(Color.appAccent)
           .padding(.bottom, 4)
-        } else if accessibilityGranted, !screenRecordingGranted {
+        }
+
+        if accessibilityGranted && !screenRecordingGranted {
           permissionNote(
             L10n.s(
               "Pencere değiştirme çalışıyor. Ekran Kaydı olmadan kartlarda küçük resim yerine uygulama simgesi görünür.",
@@ -970,19 +1102,6 @@ struct WindowSwitcherSettingsSection: View {
     apparitionDelayMs = WindowSwitcherSettings.defaultApparitionDelayMs
     fadeOutEnabled = WindowSwitcherSettings.defaultFadeOutEnabled
     fadeInPreviewEnabled = WindowSwitcherSettings.defaultFadeInPreviewEnabled
-  }
-
-  private func animationToggleRow(label: String, isOn: Binding<Bool>) -> some View {
-    HStack {
-      Text(label)
-        .font(.app(.headline))
-      Spacer(minLength: 12)
-      Toggle("", isOn: isOn)
-        .toggleStyle(.switch)
-        .controlSize(.small)
-        .labelsHidden()
-    }
-    .padding(.vertical, 9)
   }
 
   private func permissionRow(granted: Bool, title: String, subtitle: String) -> some View {

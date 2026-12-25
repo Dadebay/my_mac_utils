@@ -25,6 +25,8 @@ struct RailPreview: View {
     @AppStorage(PanelSettings.showProcessorIconKey) private var showProcessor = false
     @AppStorage(PanelSettings.showVolumeIconKey) private var showVolume = false
     @AppStorage(PanelSettings.showKeyboardCleanIconKey) private var showKeyboardClean = false
+    @AppStorage(PanelSettings.showWalletIconKey) private var showWallet = true
+    @AppStorage(PanelSettings.showTorrentIconKey) private var showTorrent = true
     @AppStorage(PanelSettings.showPinIconKey) private var showPin = true
     @AppStorage(PanelSettings.showWindowSwitcherIconKey) private var showWindowSwitcher = true
     @AppStorage(PanelSettings.showSettingsIconKey) private var showSettings = true
@@ -49,6 +51,8 @@ struct RailPreview: View {
         if showProcessor { result.append("cpu") }
         if showVolume { result.append("speaker.wave.2") }
         if showKeyboardClean { result.append("keyboard") }
+        if showWallet { result.append("wallet.bifold") }
+        if showTorrent { result.append("arrow.down.circle") }
         if showPin { result.append("pin") }
         if showWindowSwitcher { result.append("rectangle.on.rectangle") }
         if showSettings { result.append("gear") }

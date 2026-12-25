@@ -3,9 +3,9 @@ import SwiftUI
 
 /// Kenar panelindeki ölçer sayfalarının ana penceredeki karşılığı.
 ///
-/// İçerik bileşenleri panelinkiyle **aynı** (`PanelNetworkView`,
-/// `PanelBatteryView`, `PanelDiskView`, `PanelProcessorView`) ve ölçüm aynı
-/// paylaşılan denetleyiciden geliyor: iki yüzey için iki ayrı görünüm ve iki
+/// İçerik bileşenleri panelinkiyle **aynı** (`PanelBatteryView`,
+/// `PanelDiskView`); ağ ve işlemcinin kendi panoları var. Ölçüm
+/// hepsinde aynı paylaşılan denetleyiciden geliyor: iki yüzey için iki ayrı görünüm ve iki
 /// ayrı döngü tutulsaydı zamanla birbirinden kayarlardı.
 ///
 /// Tek fark ölçü. Panel 329 pt'ye sabitken bu sayfa pencereyle birlikte
@@ -26,58 +26,45 @@ struct SystemMetricPage: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.app(size: 24, weight: .semibold))
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.app(.bodyLarge))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.top, 16)
+                .padding(.bottom, 10)
+
                 switch metric {
                 case .network:
-                    section {
-                        PanelNetworkView(
-                            network: controller.network,
-                            reduceMotion: reduceMotion,
-                            animation: animation,
-                            isWide: true
-                        )
-                    }
-                    // Süreç listesi ile hız testi yan yana: ikisi de kısa,
-                    // alt alta dizilince sayfanın yarısı boş kalıyordu.
-                    section(isLast: true) {
-                        // Eşik 820: hız testi artık kadran + açıklama
-                        // sütunundan oluşuyor, tek başına ~420 pt istiyor.
-                        // Daha dar bir eşikte iki sütun yan yana sıkışıp
-                        // ikisi de okunmaz hâle geliyordu.
-                        ViewThatFits(in: .horizontal) {
-                            HStack(alignment: .top, spacing: 18) {
-                                PanelNetworkProcessList(reduceMotion: reduceMotion)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                SpeedTestSection(network: controller.network)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .frame(minWidth: 820)
-
-                            VStack(alignment: .leading, spacing: 18) {
-                                PanelNetworkProcessList(reduceMotion: reduceMotion)
-                                SpeedTestSection(network: controller.network)
-                            }
-                        }
-                    }
+                    // Kartlı kendi panosu var (bkz. `NetworkDashboardView`).
+                    NetworkDashboardView(
+                        network: controller.network,
+                        reduceMotion: reduceMotion,
+                        animation: animation
+                    )
+                    .padding(.top, 8)
 
                 case .battery:
-                    section(isLast: true) {
-                        PanelBatteryView(
-                            battery: controller.battery,
-                            reduceMotion: reduceMotion,
-                            animation: animation,
-                            isWide: true
-                        )
-                    }
+                    PanelBatteryView(
+                        battery: controller.battery,
+                        reduceMotion: reduceMotion,
+                        animation: animation,
+                        isWide: true
+                    )
+                    .padding(.top, 8)
 
                 case .disk:
-                    section(isLast: true) {
-                        PanelDiskView(
-                            disk: controller.disk,
-                            reduceMotion: reduceMotion,
-                            animation: animation,
-                            isWide: true
-                        )
-                    }
+                    PanelDiskView(
+                        disk: controller.disk,
+                        reduceMotion: reduceMotion,
+                        animation: animation,
+                        isWide: true
+                    )
+                    .padding(.top, 8)
 
                 case .processor:
                     // İşlemci sayfasının kendi panosu var: panelin tek
@@ -92,8 +79,8 @@ struct SystemMetricPage: View {
                     )
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 24)
             .frame(maxWidth: contentWidth, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
@@ -148,22 +135,6 @@ struct SystemMetricPage: View {
             controller.disk.volumeName
         case .processor:
             L10n.processorCoreSummary(controller.cpu.coreCount)
-        }
-    }
-
-    /// Panodaki kart ritmiyle aynı: kartlar arasında çerçeve değil ayraç —
-    /// kutu içinde kutu görüntüsü oluşmasın.
-    private func section<Content: View>(
-        isLast: Bool = false,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            content()
-                .padding(.vertical, 18)
-
-            if !isLast {
-                Divider().opacity(0.45)
-            }
         }
     }
 }

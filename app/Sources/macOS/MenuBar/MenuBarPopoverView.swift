@@ -4,8 +4,8 @@ import GlassDoKit
 /// Menü çubuğundaki bir ölçere tıklanınca açılan kart.
 ///
 /// Menü çubuğu ögesi bir sayı gösterebiliyor; "peki neden bu kadar?"
-/// sorusunun cevabı ana penceredeki kartta. O kartın kopyası değil,
-/// kendisi açılıyor — panelde ve panoda kullanılan bileşenlerin aynısı.
+/// sorusunun cevabı burada. Kenar panelindeki görünümün kopyası değil,
+/// kendisi açılıyor.
 struct MenuBarPopoverView: View {
     let category: MenuBarCategory
     /// Ölçeri menü çubuğundan kaldırır. Kart, ölçerin kendisine tıklanınca
@@ -23,98 +23,95 @@ struct MenuBarPopoverView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                switch category {
-                case .processor:
-                    ProcessorCard(cpu: controller.cpu, reduceMotion: reduceMotion)
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    switch category {
+                    case .processor:
+                        PanelProcessorView(
+                            cpu: controller.cpu,
+                            memory: controller.memory,
+                            reduceMotion: reduceMotion,
+                            animation: animation,
+                            isFull: false
+                        )
 
-                case .memory:
-                    MemoryCard(
-                        memory: controller.memory,
-                        reduceMotion: reduceMotion,
-                        animation: animation
-                    )
+                    case .memory:
+                        PanelMemoryView(isEmbedded: true)
 
-                case .disk:
-                    // Ana penceredeki disk sayfasının kullandığı görünümün
-                    // aynısı: geçmiş grafiği yerine "en çok yer kaplayanlar"
-                    // listesi. Disk doluluğu saatler içinde kıpırdamıyor —
-                    // o grafiğin okunacak bir şeyi yoktu; yer açmak isteyen
-                    // kullanıcının aradığı bilgi ise bu liste.
-                    PanelDiskView(
-                        disk: controller.disk,
-                        reduceMotion: reduceMotion,
-                        animation: animation,
-                        allowsDeletion: false
-                    )
+                    case .disk:
+                        PanelDiskView(
+                            disk: controller.disk,
+                            reduceMotion: reduceMotion,
+                            animation: animation,
+                            allowsDeletion: false
+                        )
 
-                case .network:
-                    NetworkCard(network: controller.network, reduceMotion: reduceMotion)
-                    Divider().opacity(0.45).padding(.vertical, 14)
-                    NetworkActivityCard(network: controller.network, reduceMotion: reduceMotion)
+                    case .network:
+                        PanelNetworkView(
+                            network: controller.network,
+                            reduceMotion: reduceMotion,
+                            animation: animation
+                        )
+                        SpeedTestSection(isCompact: true).panelCard()
 
-                case .battery:
-                    BatteryCard(
-                        battery: controller.battery,
-                        reduceMotion: reduceMotion,
-                        animation: animation
-                    )
-                    Divider().opacity(0.45).padding(.vertical, 14)
-                    BatteryHealthCard(
-                        battery: controller.battery,
-                        reduceMotion: reduceMotion,
-                        animation: animation
-                    )
+                    case .battery:
+                        PanelBatteryView(
+                            battery: controller.battery,
+                            reduceMotion: reduceMotion,
+                            animation: animation
+                        )
 
-                case .device:
-                    DeviceCard(device: controller.device, cpu: controller.cpu)
+                    case .device:
+                        DeviceCard(device: controller.device, cpu: controller.cpu)
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
             }
-            // Kenar boşluğu, içindeki en büyük öğeye göre ölçülüyor: 40 pt'lik
-            // baskın sayı 16 pt'lik bir kenarla kutunun duvarına yapışık
-            // duruyordu.
-            .padding(18)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: 460)
 
+            // Kaydırmanın dışında: uzun listede de düğmeler görünür kalıyor.
             if onRemove != nil || onOpenApp != nil {
                 footer
             }
         }
-        // 340 pt, üç sütunlu lejantı ("32% • 7,56 GB" ×3) küçültmeden
-        // sığdıramıyordu; 360 pt hem onu hem de rozet satırını rahatlatıyor.
         .frame(width: 360)
-        .frame(maxHeight: 460)
         // Açıkken ölçüm dursa kart donardı; kapanınca abonelik bırakılıyor.
         .task { controller.start() }
         .onDisappear { controller.stop() }
     }
 
     private var footer: some View {
-        VStack(spacing: 0) {
-            Divider().opacity(0.45)
-
-            HStack(spacing: 10) {
-                if let onOpenApp {
-                    Button(L10n.s("Uygulamada Aç", "Open in App", "Открыть в приложении"), action: onOpenApp)
-                        .buttonStyle(.plain)
-                        .font(.app(.body, weight: .medium))
-                }
-
-                Spacer(minLength: 8)
-
-                if let onRemove {
-                    Button(
-                        L10n.s("Menü Çubuğundan Kaldır", "Remove from Menu Bar", "Убрать из строки меню"),
-                        action: onRemove
+        HStack(spacing: 10) {
+            if let onOpenApp {
+                Button(action: onOpenApp) {
+                    PageButtonLabel(
+                        title: L10n.s("Uygulamada Aç", "Open in App", "Открыть в приложении"),
+                        symbol: "macwindow"
                     )
-                    .buttonStyle(.plain)
-                    .font(.app(.body))
-                    .foregroundStyle(.secondary)
                 }
+                .buttonStyle(.pressScale)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
+
+            Spacer(minLength: 0)
+
+            if let onRemove {
+                Button(
+                    L10n.s("Menü Çubuğundan Kaldır", "Remove from Menu Bar", "Убрать из строки меню"),
+                    action: onRemove
+                )
+                .buttonStyle(.plain)
+                .font(.app(.body, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            }
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .overlay(alignment: .top) { Divider().opacity(0.45) }
     }
 }
 
@@ -124,40 +121,47 @@ struct DeviceCard: View {
     let cpu: CPULoadStats
 
     var body: some View {
-        StatCard(
-            symbolName: "laptopcomputer",
-            title: L10n.s("Makine", "Device", "Устройство")
-        ) {
-            VStack(alignment: .leading, spacing: 14) {
-                StatHeadline(
-                    value: uptimeText,
-                    detail: L10n.s(
-                        "Son açılıştan beri",
-                        "Since last boot",
-                        "С момента загрузки"
-                    ),
-                    reduceMotion: true
-                )
+        VStack(alignment: .leading, spacing: 10) {
+            panelHeader(
+                symbol: "laptopcomputer",
+                title: L10n.s("Makine", "Device", "Устройство"),
+                subtitle: L10n.processorCoreSummary(cpu.coreCount),
+                tint: .appAccent
+            )
+            .padding(.bottom, 2)
 
-                StatColumns(
-                    items: [
-                        .init(
-                            label: L10n.s("Çekirdek", "Cores", "Ядра"),
-                            value: "\(cpu.coreCount)"
-                        ),
-                        .init(
-                            label: L10n.s("Sıcaklık", "Temperature", "Температура"),
-                            value: cpu.temperature.map { "\(Int($0.rounded()))°C" } ?? "—"
-                        ),
-                        .init(
-                            label: L10n.s("Açılış", "Booted", "Загружен"),
-                            value: bootText
-                        ),
-                    ],
-                    reduceMotion: true
+            VStack(alignment: .leading, spacing: 10) {
+                panelCardTitle(
+                    symbol: "clock.fill",
+                    title: L10n.s("Son açılıştan beri", "Since last boot", "С момента загрузки"),
+                    tint: SystemPalette.secondary
                 )
+                VStack(alignment: .leading, spacing: 2) {
+                    value(uptimeText, size: 24)
+                    Text("\(L10n.s("Açılış", "Booted", "Загружен")): \(bootText)")
+                        .font(.app(.body, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
             }
+            .panelCard()
+
+            VStack(alignment: .leading, spacing: 10) {
+                panelCardTitle(
+                    symbol: "thermometer.medium",
+                    title: L10n.s("Sıcaklık", "Temperature", "Температура"),
+                    tint: SystemPalette.warning
+                )
+                value(cpu.temperature.map { "\(Int($0.rounded()))°C" } ?? "—", size: 20)
+            }
+            .panelCard()
         }
+    }
+
+    private func value(_ text: String, size: CGFloat) -> some View {
+        Text(text)
+            .font(.app(size: size, weight: .semibold))
+            .monospacedDigit()
+            .lineLimit(1)
     }
 
     private var uptimeText: String {

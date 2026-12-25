@@ -18,14 +18,12 @@ import UniformTypeIdentifiers
 final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    /// Tıklamaya açık olan yatay aralık (pencere koordinatında). Pencere
-    /// artık açılıp kapanırken boyut değiştirmediği için kapalı hâlde
-    /// gövdenin durduğu alan saydam kalıyor; oradaki tıklama pencereye
-    /// takılmamalı, arkadaki uygulamaya geçmeli.
-    var interactiveRange: (() -> ClosedRange<CGFloat>)?
+    /// Kapalı panelde yalnızca rayın dikdörtgeni tıklamayı yakalar;
+    /// saydam gövde alanından fare arkadaki uygulamaya geçer.
+    var interactiveRect: (() -> NSRect)?
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        if let range = interactiveRange?(), !range.contains(point.x) {
+        if let rect = interactiveRect?(), !rect.contains(point) {
             return nil
         }
         return super.hitTest(point)

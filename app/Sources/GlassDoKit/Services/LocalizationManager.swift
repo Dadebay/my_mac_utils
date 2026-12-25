@@ -134,6 +134,30 @@ public enum L10n {
     }
     public static var androidSerialLabel: String { s("Seri no", "Serial", "Серийный номер") }
     // Dosya gezgini
+    public static var phoneInternetTitle: String {
+        s("Telefonun internetini USB ile kullan", "Use phone internet over USB", "Интернет телефона по USB")
+    }
+    public static var phoneInternetOffDetail: String {
+        s(
+            "Telefonda mobil veri açık olmalı. VPN varsa kapatın.",
+            "Turn on mobile data on the phone. Disconnect any VPN.",
+            "Включите мобильные данные на телефоне и отключите VPN."
+        )
+    }
+    public static var phoneInternetOnDetail: String {
+        s(
+            "Açık. Tarayıcı ve çoğu uygulama telefonun internetini kullanıyor.",
+            "On. Browsers and most apps use the phone's connection.",
+            "Включено. Браузеры и большинство приложений используют интернет телефона."
+        )
+    }
+    public static var phoneInternetLost: String {
+        s(
+            "Telefonla bağlantı koptu, eski ağ ayarı geri yüklendi.",
+            "Lost the connection to the phone; your network settings were restored.",
+            "Связь с телефоном потеряна, настройки сети восстановлены."
+        )
+    }
     public static var androidAdbMissingTitle: String {
         s("Dosya erişimi hazır değil", "File access isn't ready", "Доступ к файлам не готов")
     }
@@ -551,6 +575,7 @@ public enum L10n {
     public static var cornerRadiusLabel: String { s("Köşe yuvarlaklığı", "Corner radius", "Радиус скругления") }
     public static var railIconsSection: String { s("Ray İkonları", "Rail Icons", "Значки рейки") }
     public static var windowSwitcherSection: String { s("Pencere Değiştirici", "Window Switcher", "Переключатель окон") }
+    public static var dockPreviewSection: String { s("Dock Önizlemesi", "Dock Preview", "Предпросмотр в Dock") }
     public static var showTasksIconLabel: String { s("Görevler", "Tasks", "Задачи") }
     public static var showAddIconLabel: String { s("Hızlı ekle", "Quick add", "Быстрое добавление") }
     public static var showCompletedIconLabel: String { s("Tamamlanan", "Completed", "Завершено") }
@@ -600,15 +625,22 @@ public enum L10n {
             "Уровень этого выхода настраивается на самом устройстве."
         )
     }
-    public static var volumePerAppNote: String {
+    public static var volumePermissionNeeded: String {
         s(
-            "Bir uygulamanın sesini kısmak, o uygulamaya özel bir ses yolu kurar — sistemin geri kalanını etkilemez.",
-            "Lowering an app's level sets up a dedicated audio route for it — the rest of the system is unaffected.",
-            "Понижение громкости приложения создаёт для него отдельный аудиопуть — на остальную систему это не влияет."
+            "Uygulama seslerini ayarlamak için izin gerekli: Sistem Ayarları › Gizlilik ve Güvenlik › Ekran ve Sistem Sesi Kaydı bölümünde GlassDo'yu aç. Sonra sürgüyü yeniden oynat; olmazsa GlassDo'yu yeniden başlat. Ses kaydedilmez.",
+            "Adjusting app volumes needs permission: turn on GlassDo in System Settings › Privacy & Security › Screen & System Audio Recording. Then move the slider again; if that fails, restart GlassDo. No audio is recorded.",
+            "Для настройки громкости приложений нужно разрешение: включите GlassDo в разделе Системные настройки › Конфиденциальность и безопасность › Запись экрана и системного звука. Затем снова сдвиньте ползунок; если не помогло, перезапустите GlassDo. Звук не записывается."
+        )
+    }
+    public static var volumePerAppFailed: String {
+        s(
+            "Uygulama sesi şu anda ayarlanamadı; uygulama normal sesiyle çalıyor. Yeniden deneniyor.",
+            "Couldn't adjust the app volume right now; the app is playing at its normal level. Retrying.",
+            "Сейчас не удалось изменить громкость приложения; оно звучит с обычным уровнем. Повторяем попытку."
         )
     }
     public static var volumeResetToSystem: String {
-        s("Sistem seviyesine dön", "Reset to system level", "Вернуть к системному уровню")
+        s("%100'e sıfırla", "Reset to 100%", "Сбросить до 100%")
     }
 
     // MARK: - Çalışma alanları (workspaces)
@@ -674,7 +706,6 @@ public enum L10n {
 
     public static var generalSection: String { s("Genel", "General", "Общие") }
     public static var aboutSection: String { s("Hakkında", "About", "О программе") }
-    public static var appearanceGroup: String { s("Görünüm", "Appearance", "Внешний вид") }
     public static var previewGroup: String { s("Önizleme", "Preview", "Предпросмотр") }
     public static var previewHint: String { s("Değişiklikler anında yansır", "Changes apply instantly", "Изменения применяются мгновенно") }
     public static var railGroup: String { s("Ray", "Rail", "Рейка") }
@@ -792,6 +823,20 @@ public enum L10n {
             "\(name) sonlandırılamadı — bu sürece sinyal göndermeye izin yok.",
             "Couldn't quit \(name) — this process can't be signalled by GlassDo.",
             "Не удалось завершить \(name) — нет прав на сигнал этому процессу."
+        )
+    }
+    public static func processQuitRequested(_ name: String) -> String {
+        s(
+            "\(name) için kapatma isteği gönderildi; sonuç kontrol ediliyor…",
+            "Quit requested for \(name); checking the result…",
+            "Для \(name) отправлен запрос на завершение; проверяем результат…"
+        )
+    }
+    public static func processQuitStillRunning(_ name: String) -> String {
+        s(
+            "\(name) kapatma isteğinden sonra hâlâ çalışıyor. macOS bu hizmeti yönetiyor olabilir.",
+            "\(name) is still running after the quit request. macOS may manage this service.",
+            "\(name) всё ещё работает после запроса на завершение. Возможно, службой управляет macOS."
         )
     }
     public static func processQuitRestarted(_ name: String) -> String {
@@ -1020,6 +1065,45 @@ public enum L10n {
     public static var batteryAdapterDisconnected: String { s("Takılı değil", "Not connected", "Не подключён") }
     public static var batteryChargingLabel: String { s("Şarj oluyor", "Charging", "Зарядка") }
     public static var batteryTimeLabel: String { s("Kalan süre", "Time left", "Осталось") }
+
+    public static var batteryPluggedInDrainLabel: String {
+        s("Takılı ama boşalıyor", "Plugged in, but draining", "Подключено, но разряжается")
+    }
+    public static var chargerRatedLabel: String { s("Adaptör gücü", "Charger rating", "Мощность адаптера") }
+    public static var chargerInputLabel: String { s("Kablodan gelen", "From the cable", "Поступает по кабелю") }
+    public static var chargerVoltagesLabel: String { s("Adaptör gerilimleri", "Charger voltages", "Напряжения адаптера") }
+    public static var macVoltageRangeLabel: String { s("Mac'in desteklediği (USB-C)", "Mac supports (USB-C)", "Поддержка Mac (USB-C)") }
+    public static var macLoadLabel: String { s("Mac'in tüketimi", "Mac is using", "Потребление Mac") }
+    public static var powerEnoughLabel: String { s("Güç yetiyor", "Power is sufficient", "Мощности достаточно") }
+    public static var powerNotEnoughLabel: String { s("Güç yetmiyor", "Not enough power", "Мощности не хватает") }
+    public static func powerInputVersusLoad(_ input: String, _ load: String) -> String {
+        s(
+            "Kablodan \(input) geliyor, Mac \(load) kullanıyor",
+            "\(input) from the cable, Mac is using \(load)",
+            "По кабелю \(input), Mac потребляет \(load)"
+        )
+    }
+    public static func drainChargerAtLimit(_ watts: Int) -> String {
+        s(
+            "Adaptör sınırında: en fazla \(watts) W veriyor, Mac daha fazlasını çekiyor. Aradaki farkı batarya karşılıyor. Daha güçlü bir adaptör kullan.",
+            "The charger is at its \(watts) W limit and your Mac is using more. The battery covers the difference. Use a more powerful charger.",
+            "Адаптер работает на пределе \(watts) Вт, а Mac потребляет больше. Разницу покрывает батарея. Используйте более мощный адаптер."
+        )
+    }
+    public static var drainInputBelowRating: String {
+        s(
+            "Mac'e adaptörün verebildiğinden az güç geliyor. Kabloyu ve portu değiştirip dene; Mac çok sıcaksa soğumasını bekle.",
+            "Less power is reaching your Mac than the charger can supply. Try another cable or port, and let your Mac cool down if it is hot.",
+            "До Mac доходит меньше энергии, чем может дать адаптер. Попробуйте другой кабель или порт; если Mac горячий, дайте ему остыть."
+        )
+    }
+    public static var drainUnknown: String {
+        s(
+            "Batarya boşalıyor ama adaptörden ölçüm alınamıyor. Başka bir adaptör veya kablo dene.",
+            "The battery is draining, but the charger reports no readings. Try another charger or cable.",
+            "Батарея разряжается, но данных от адаптера нет. Попробуйте другой адаптер или кабель."
+        )
+    }
 
     public static func batteryTimeRemaining(_ minutes: Int) -> String {
         let hours = minutes / 60

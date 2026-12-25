@@ -22,72 +22,47 @@ struct PanelSystemStatView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(spacing: 0) {
+            VStack(spacing: 10) {
                 switch metric {
                 case .network:
-                    card {
-                        PanelNetworkView(
-                            network: controller.network,
-                            reduceMotion: reduceMotion,
-                            animation: animation
-                        )
-                    }
-                    card { PanelNetworkProcessList(reduceMotion: reduceMotion) }
-                    card(isLast: true) { SpeedTestSection(isCompact: true) }
+                    // Ana penceredeki ağ sayfasıyla aynı kart düzeni.
+                    PanelNetworkView(
+                        network: controller.network,
+                        reduceMotion: reduceMotion,
+                        animation: animation
+                    )
+                    PanelNetworkProcessList(reduceMotion: reduceMotion).panelCard()
+                    SpeedTestSection(isCompact: true).panelCard()
 
                 case .battery:
-                    card(isLast: true) {
-                        PanelBatteryView(
-                            battery: controller.battery,
-                            reduceMotion: reduceMotion,
-                            animation: animation
-                        )
-                    }
+                    PanelBatteryView(
+                        battery: controller.battery,
+                        reduceMotion: reduceMotion,
+                        animation: animation
+                    )
 
                 case .disk:
-                    card(isLast: true) {
-                        PanelDiskView(
-                            disk: controller.disk,
-                            reduceMotion: reduceMotion,
-                            animation: animation
-                        )
-                    }
+                    PanelDiskView(
+                        disk: controller.disk,
+                        reduceMotion: reduceMotion,
+                        animation: animation
+                    )
 
                 case .processor:
-                    card(isLast: true) {
-                        PanelProcessorView(
-                            cpu: controller.cpu,
-                            memory: controller.memory,
-                            reduceMotion: reduceMotion,
-                            animation: animation
-                        )
-                    }
+                    PanelProcessorView(
+                        cpu: controller.cpu,
+                        memory: controller.memory,
+                        reduceMotion: reduceMotion,
+                        animation: animation
+                    )
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 4)
+            .padding(.vertical, 14)
         }
-        .frame(
-            width: PanelSettings.panelWidth,
-            height: PanelSettings.effectivePanelHeight,
-            alignment: .top
-        )
+        .edgePanelContentFrame()
         .task { controller.start() }
         .onDisappear { controller.stop() }
-    }
-
-    private func card<Content: View>(
-        isLast: Bool = false,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            content()
-                .padding(.vertical, 14)
-
-            if !isLast {
-                Divider().opacity(0.3)
-            }
-        }
     }
 }
 
@@ -100,57 +75,60 @@ struct PanelProcessorView: View {
     let memory: MemoryStats
     let reduceMotion: Bool
     let animation: Animation?
+    /// Menü çubuğunda `false`: belleğin orada kendi ölçeri var, süreç
+    /// kapatma onayı da dışarı tıklanınca kapanan pencerede kayboluyor.
+    var isFull = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 10) {
             panelHeader(
                 symbol: "cpu",
                 title: L10n.processorLoadLabel,
-                subtitle: thermalText,
+                subtitle: "\(L10n.processorCoreSummary(cpu.coreCount)) · \(thermalText)",
                 tint: thermalTint
             )
+            .padding(.bottom, 2)
 
-            processorSummary
-            processorBreakdown
+            loadCard
 
             if !cpu.perCoreUsage.isEmpty {
-                coreActivity
+                coreActivity.panelCard()
             }
 
-            PanelCPUProcessList(reduceMotion: reduceMotion)
+            PanelCPUProcessList(reduceMotion: reduceMotion, allowsQuitting: isFull).panelCard()
 
-            Divider().opacity(0.25)
-
-            panelHeader(
-                symbol: "memorychip",
-                title: L10n.memoryLabel,
-                subtitle: memoryPressureText,
-                tint: memoryTint
-            )
-
-            memorySummary
-            memoryLegend
-
-            StatStackedBarChart(
-                samples: memory.history,
-                colors: [SystemPalette.accent, SystemPalette.secondary, SystemPalette.tertiary],
-                height: 52,
-                capacity: 34
-            )
+            if isFull { memoryCard }
         }
         .animation(animation, value: cpu)
         .animation(animation, value: memory)
+    }
+
+    /// Toplam yük ve neye gittiği: bellek kartıyla aynı düzen.
+    private var loadCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            panelValue(SystemFormat.percent(cpu.usage), size: 24, reduceMotion: reduceMotion)
+
+            panelBar([
+                (cpu.userUsage, SystemPalette.accent),
+                (cpu.systemUsage, SystemPalette.secondary),
+            ])
+
+            HStack(alignment: .top, spacing: 8) {
+                figure(L10n.processorUserLabel, SystemFormat.percent(cpu.userUsage), SystemPalette.accent)
+                figure(L10n.processorSystemLabel, SystemFormat.percent(cpu.systemUsage), SystemPalette.secondary)
+            }
+        }
+        .panelCard()
     }
 
     /// Çekirdek başına yük: kompakt başlık, sağda en yoğun çekirdek, altında
     /// sütunlar. Panel dar olduğu için grafik 60 pt — sütunlar sıkışsa da
     /// hepsi görünür kalıyor, çünkü genişlik çekirdek sayısına bölünüyor.
     private var coreActivity: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Text(L10n.processorCoreActivityLabel)
-                    .font(.app(.body, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.app(.bodyLarge, weight: .semibold))
                     .lineLimit(1)
 
                 Spacer(minLength: 4)
@@ -159,7 +137,7 @@ struct PanelProcessorView: View {
                     Text(L10n.processorBusiestCore(busiest.number, busiest.usage))
                         .font(.app(.caption, weight: .medium))
                         .monospacedDigit()
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .contentTransition(reduceMotion ? .identity : .numericText())
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
@@ -175,129 +153,68 @@ struct PanelProcessorView: View {
         }
     }
 
-    private var processorSummary: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(SystemFormat.percent(cpu.usage))
-                    .font(.app(size: 40, weight: .semibold))
-                    .tracking(-1.4)
-                    .monospacedDigit()
-                    .contentTransition(reduceMotion ? .identity : .numericText())
+    private var memoryCard: some View {
+        let total = Double(max(memory.total, 1))
 
-                Text(L10n.processorCoreSummary(cpu.coreCount))
-                    .font(.app(.body, weight: .medium))
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 7) {
+                panelCardTitle(symbol: "memorychip", title: L10n.memoryLabel, tint: memoryTint)
+                Spacer(minLength: 4)
+                Text(memoryPressureText)
+                    .font(.app(.caption, weight: .medium))
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             }
 
-            Spacer(minLength: 4)
-
-            ZStack {
-                StatRingGauge(
-                    fraction: cpu.usage,
-                    color: thermalTint,
-                    lineWidth: 8,
-                    animation: animation
-                )
-                Image(systemName: "cpu")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(thermalTint)
-            }
-            .frame(width: 62, height: 62)
-        }
-        .padding(12)
-        .background(panelSurface)
-    }
-
-    private var processorBreakdown: some View {
-        HStack(spacing: 8) {
-            compactValueTile(
-                label: L10n.processorUserLabel,
-                value: SystemFormat.percent(cpu.userUsage),
-                color: SystemPalette.accent
-            )
-            compactValueTile(
-                label: L10n.processorSystemLabel,
-                value: SystemFormat.percent(cpu.systemUsage),
-                color: SystemPalette.secondary
-            )
-        }
-    }
-
-    private var memorySummary: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(SystemFormat.percent(memory.usedFraction))
-                    .font(.app(size: 34, weight: .semibold))
-                    .tracking(-1)
-                    .monospacedDigit()
-                    .contentTransition(reduceMotion ? .identity : .numericText())
-
-                Text("\(SystemFormat.memoryBytes(memory.used)) / \(SystemFormat.memoryBytes(memory.total))")
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                panelValue(SystemFormat.memoryBytes(memory.used), size: 20, reduceMotion: reduceMotion)
+                Text("/ \(SystemFormat.memoryBytes(memory.total))")
                     .font(.app(.body, weight: .medium))
-                    .foregroundStyle(.secondary)
                     .monospacedDigit()
-                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                compactPill("", SystemFormat.percent(memory.usedFraction, decimals: 0))
             }
 
-            Spacer(minLength: 4)
+            panelBar([
+                (Double(memory.appMemory) / total, SystemPalette.accent),
+                (Double(memory.wired) / total, SystemPalette.secondary),
+                (Double(memory.compressed) / total, SystemPalette.tertiary),
+            ])
 
-            StatSegmentedRing(
-                segments: [
-                    (Double(memory.appMemory) / Double(max(memory.total, 1)), SystemPalette.accent),
-                    (Double(memory.wired) / Double(max(memory.total, 1)), SystemPalette.secondary),
-                    (Double(memory.compressed) / Double(max(memory.total, 1)), SystemPalette.tertiary),
-                ],
-                lineWidth: 8,
-                animation: animation
+            HStack(alignment: .top, spacing: 8) {
+                figure(L10n.memoryAppsLabel, SystemFormat.memoryBytes(memory.appMemory), SystemPalette.accent)
+                figure(L10n.memoryWiredLabel, SystemFormat.memoryBytes(memory.wired), SystemPalette.secondary)
+                figure(L10n.memoryCompressedLabel, SystemFormat.memoryBytes(memory.compressed), SystemPalette.tertiary)
+            }
+
+            StatStackedBarChart(
+                samples: memory.history,
+                colors: [SystemPalette.accent, SystemPalette.secondary, SystemPalette.tertiary],
+                height: 52,
+                capacity: 34
             )
-            .frame(width: 62, height: 62)
         }
+        .panelCard()
     }
 
-    private var memoryLegend: some View {
-        HStack(spacing: 8) {
-            memoryItem(L10n.memoryAppsLabel, memory.appMemory, SystemPalette.accent)
-            memoryItem(L10n.memoryWiredLabel, memory.wired, SystemPalette.secondary)
-            memoryItem(L10n.memoryCompressedLabel, memory.compressed, SystemPalette.tertiary)
-        }
-    }
-
-    private func memoryItem(_ label: String, _ bytes: UInt64, _ color: Color) -> some View {
+    private func figure(_ label: String, _ value: String, _ color: Color) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 4) {
-                Circle().fill(color).frame(width: 5, height: 5)
+            HStack(spacing: 5) {
+                Circle().fill(color).frame(width: 6, height: 6)
                 Text(label)
                     .font(.app(.micro, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
-
-            Text(SystemFormat.memoryBytes(bytes))
-                .font(.app(.caption, weight: .semibold))
-                .monospacedDigit()
-                .contentTransition(reduceMotion ? .identity : .numericText())
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+            panelValue(value, size: 13, reduceMotion: reduceMotion)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func compactValueTile(label: String, value: String, color: Color) -> some View {
-        HStack(spacing: 7) {
-            Circle().fill(color).frame(width: 7, height: 7)
-            Text(label)
-                .font(.app(.caption, weight: .medium))
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 2)
-            Text(value)
-                .font(.app(.bodyLarge, weight: .semibold))
-                .monospacedDigit()
-                .contentTransition(reduceMotion ? .identity : .numericText())
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 8)
-        .background(panelSurface)
+        .accessibilityElement(children: .combine)
     }
 
     private var thermalText: String {
@@ -330,6 +247,18 @@ struct PanelProcessorView: View {
 
 // MARK: - Compact battery
 
+extension BatteryStats {
+    /// Takılıyken boşalmanın kullanıcıya gösterilen sebebi.
+    var drainText: String? {
+        switch pluggedInDrain {
+        case .chargerAtLimit: L10n.drainChargerAtLimit(Int(charger?.ratedWatts ?? 0))
+        case .inputBelowRating: L10n.drainInputBelowRating
+        case .unknown: L10n.drainUnknown
+        case nil: nil
+        }
+    }
+}
+
 /// Bataryanın anlık durumu ile uzun vadeli sağlığını tek, sakin bir bilgi
 /// akışında gösterir. Büyük pano kartları yerine dar panelin gerçek genişliği
 /// için tasarlandığı için metinler kesilmez ve göstergeler rayın altına kaçmaz.
@@ -343,7 +272,7 @@ struct PanelBatteryView: View {
     var isWide = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: isWide ? 16 : 10) {
             if !isWide {
                 panelHeader(
                     symbol: "battery.100percent",
@@ -351,38 +280,36 @@ struct PanelBatteryView: View {
                     subtitle: battery.isCharging ? L10n.batteryChargingLabel : adapterStatus,
                     tint: battery.isCharging ? SystemPalette.positive : SystemPalette.accent
                 )
+                .padding(.bottom, 2)
             }
 
             if battery.isPresent {
-                chargeSurface
-                electricalMetrics
-                adapterRow
-
-                Divider().opacity(0.25)
-
-                healthSection
+                if battery.isAdapterConnected { card { powerSupply } }
+                card { charge }
+                card { electrical }
+                card { health }
             } else {
-                unavailablePanel(L10n.batteryUnavailable, symbol: "battery.slash")
+                card { unavailablePanel(L10n.batteryUnavailable, symbol: "battery.slash") }
             }
         }
         .animation(animation, value: battery)
     }
 
-    private var chargeSurface: some View {
-        VStack(alignment: .leading, spacing: 11) {
+    @ViewBuilder
+    private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        if isWide {
+            content().dashboardCard()
+        } else {
+            content().panelCard()
+        }
+    }
+
+    private var charge: some View {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 14) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(battery.chargePercent)%")
-                        .font(.app(size: 42, weight: .semibold))
-                        .tracking(-1.5)
-                        .monospacedDigit()
-                        .contentTransition(reduceMotion ? .identity : .numericText())
-
-                    Text("\(battery.charge) / \(battery.currentCapacity) mAh")
-                        .font(.app(.body, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                        .contentTransition(reduceMotion ? .identity : .numericText())
+                    panelValue("\(battery.chargePercent)%", size: isWide ? 28 : 24, reduceMotion: reduceMotion)
+                    capacityText("\(battery.charge) / \(battery.currentCapacity) mAh")
                 }
 
                 Spacer(minLength: 4)
@@ -392,13 +319,13 @@ struct PanelBatteryView: View {
                     isCharging: battery.isCharging,
                     animation: animation
                 )
-                .frame(width: 82, height: 36)
+                .frame(width: 72, height: 32)
             }
 
             HStack(spacing: 8) {
                 compactPill(
                     L10n.batteryTemperatureLabel,
-                    SystemFormat.decimals(battery.temperature, 0, unit: "°C"),
+                    battery.temperature.map { SystemFormat.decimals($0, 0, unit: "°C") } ?? "—",
                     tint: temperatureTint
                 )
 
@@ -407,93 +334,107 @@ struct PanelBatteryView: View {
                 }
             }
         }
-        .padding(12)
-        .background(panelSurface)
     }
 
-    private var electricalMetrics: some View {
-        HStack(spacing: 8) {
-            metric(L10n.batteryPowerLabel, SystemFormat.decimals(battery.power, 2, unit: "W"))
-            metric(L10n.batteryAmperageLabel, SystemFormat.decimals(battery.amperage, 2, unit: "A"))
-            metric(L10n.batteryVoltageLabel, SystemFormat.decimals(battery.voltage, 2, unit: "V"))
+    private func capacityText(_ text: String) -> some View {
+        Text(text)
+            .font(.app(.body, weight: .medium))
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+            .contentTransition(reduceMotion ? .identity : .numericText())
+            .lineLimit(1)
+    }
+
+    /// Takılı adaptörün Mac'e yetip yetmediği; sorunun cevabı en üstte.
+    private var powerSupply: some View {
+        let isShort = battery.pluggedInDrain != nil
+        return VStack(alignment: .leading, spacing: 6) {
+            panelCardTitle(
+                symbol: isShort ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
+                title: isShort ? L10n.powerNotEnoughLabel : L10n.powerEnoughLabel,
+                tint: isShort ? SystemPalette.warning : SystemPalette.positive
+            )
+            if let input = battery.charger?.inputWatts, let load = battery.charger?.systemLoadWatts {
+                Text(L10n.powerInputVersusLoad(
+                    SystemFormat.decimals(input, 1, unit: "W"), SystemFormat.decimals(load, 1, unit: "W")
+                ))
+                .font(.app(.body, weight: .medium))
+                .monospacedDigit()
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            if let drainText = battery.drainText {
+                Text(drainText)
+                    .font(.app(.body))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Güç adaptörü ve o anki elektriksel değerler.
+    private var electrical: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 7) {
+                panelCardTitle(
+                    symbol: battery.isAdapterConnected ? "powerplug.fill" : "powerplug",
+                    title: L10n.batteryAdapterLabel,
+                    tint: battery.isAdapterConnected ? SystemPalette.positive : .secondary
+                )
+                Spacer(minLength: 6)
+                Text(adapterStatus)
+                    .font(.app(.body, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+
+            HStack(alignment: .top, spacing: 8) {
+                metric(L10n.batteryPowerLabel, SystemFormat.decimals(battery.power, 2, unit: "W"))
+                metric(L10n.batteryAmperageLabel, SystemFormat.decimals(battery.amperage, 2, unit: "A"))
+                metric(L10n.batteryVoltageLabel, SystemFormat.decimals(battery.voltage, 2, unit: "V"))
+            }
         }
     }
 
     private func metric(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(label)
-                .font(.app(.micro, weight: .medium))
+                .font(.app(isWide ? .caption : .micro, weight: .medium))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-
-            Text(value)
-                .font(.app(.headline, weight: .semibold))
-                .monospacedDigit()
-                .contentTransition(reduceMotion ? .identity : .numericText())
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .minimumScaleFactor(0.8)
+            panelValue(value, size: isWide ? 15 : 13, reduceMotion: reduceMotion)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
-    private var adapterRow: some View {
-        HStack(spacing: 8) {
-            Image(systemName: battery.isAdapterConnected ? "powerplug.fill" : "powerplug")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(battery.isAdapterConnected ? SystemPalette.positive : .secondary)
-
-            Text(L10n.batteryAdapterLabel)
-                .font(.app(.body, weight: .medium))
-                .foregroundStyle(.secondary)
-
-            Spacer(minLength: 6)
-
-            Text(adapterStatus)
-                .font(.app(.body, weight: .semibold))
-                .lineLimit(1)
-        }
-    }
-
-    private var healthSection: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            panelHeader(
-                symbol: "heart.text.square",
-                title: L10n.batteryHealthLabel,
-                subtitle: conditionText,
-                tint: conditionColor
-            )
-
-            HStack(alignment: .center, spacing: 14) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(SystemFormat.percent(battery.healthFraction, decimals: 0))
-                        .font(.app(size: 34, weight: .semibold))
-                        .tracking(-1)
-                        .monospacedDigit()
-                        .contentTransition(reduceMotion ? .identity : .numericText())
-
-                    Text("\(battery.currentCapacity) / \(battery.designCapacity) mAh")
-                        .font(.app(.body, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-
-                    compactPill(L10n.batteryCyclesLabel, "\(battery.cycleCount)")
-                }
-
-                Spacer(minLength: 0)
-
-                StatRingGauge(
-                    fraction: battery.healthFraction,
-                    color: conditionColor,
-                    lineWidth: 8,
-                    animation: animation
-                )
-                .frame(width: 64, height: 64)
-                .overlay {
-                    Image(systemName: conditionSymbol)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(conditionColor)
-                }
+    private var health: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 7) {
+                panelCardTitle(symbol: "heart.fill", title: L10n.batteryHealthLabel, tint: conditionColor)
+                Spacer(minLength: 6)
+                Text(conditionText)
+                    .font(.app(.body, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
+
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                panelValue(
+                    SystemFormat.percent(battery.healthFraction, decimals: 0),
+                    size: isWide ? 28 : 20, reduceMotion: reduceMotion
+                )
+                Spacer(minLength: 4)
+                compactPill(L10n.batteryCyclesLabel, "\(battery.cycleCount)")
+            }
+
+            panelBar([(battery.healthFraction, conditionColor)])
+
+            capacityText("\(battery.currentCapacity) / \(battery.designCapacity) mAh")
         }
     }
 
@@ -503,8 +444,9 @@ struct PanelBatteryView: View {
     }
 
     private var temperatureTint: Color? {
-        if battery.temperature >= 45 { return SystemPalette.danger }
-        if battery.temperature >= 35 { return SystemPalette.warning }
+        guard let temperature = battery.temperature else { return nil }
+        if temperature >= 45 { return SystemPalette.danger }
+        if temperature >= 35 { return SystemPalette.warning }
         return nil
     }
 
@@ -525,9 +467,6 @@ struct PanelBatteryView: View {
         }
     }
 
-    private var conditionSymbol: String {
-        battery.condition == .service ? "exclamationmark" : "checkmark"
-    }
 }
 
 // MARK: - Compact disk
@@ -542,42 +481,27 @@ struct PanelDiskView: View {
     /// bağlam kayboluyor — kullanıcı neyi sildiğini göremeden karar verirdi.
     /// Orada liste yalnızca okunuyor; Finder'da göstermek duruyor.
     var allowsDeletion = true
-    /// Ana pencerede yer bol: kapasite karoları tek satırda yan yana
-    /// kalabiliyor ve "en çok yer kaplayanlar" listesi daha uzun. Dar
-    /// panelde aynı yerleşim sıkışıyordu.
+    /// Ana pencerede kart ölçüleri ve yazılar büyüyor, kimlik de sayfanın
+    /// kendi başlığında olduğu için burada tekrarlanmıyor.
     var isWide = false
 
     @State private var analyzer = DiskSpaceAnalyzer.shared
     @State private var pendingDeletion: StorageCandidate?
+    @State private var hoveredID: StorageCandidate.ID?
 
     var body: some View {
-        Group {
-            if isWide {
-                // Ana pencerede kimlik zaten üst şeritteki sayfa rozetinde
-                // (`PageToolbarBadge`) gösteriliyor — burada tekrarlanırsa
-                // "Disk / Macintosh HD" iki kez yazılmış olurdu.
-                //
-                // Tek sütun, sabit ~360 pt genişlikte kartlarla pencerenin
-                // geri kalanını boş bırakıyordu (bkz. eski davranış).
-                // Genişlik yeterliyse özet sola, "En çok yer kaplayanlar"
-                // listesi kalan alana — dar pencerede tek sütuna düşüyor.
-                ViewThatFits(in: .horizontal) {
-                    wideTwoColumnLayout
-                        .frame(minWidth: 760)
-                    wideSingleColumnLayout
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 14) {
-                    panelHeader(
-                        symbol: "internaldrive",
-                        title: L10n.diskLabel,
-                        subtitle: disk.volumeName.isEmpty ? nil : disk.volumeName,
-                        tint: usageTint
-                    )
-                    summaryColumn
-                    storageInspector
-                }
+        VStack(alignment: .leading, spacing: isWide ? 16 : 10) {
+            if !isWide {
+                panelHeader(
+                    symbol: "internaldrive",
+                    title: L10n.diskLabel,
+                    subtitle: disk.volumeName.isEmpty ? nil : disk.volumeName,
+                    tint: usageTint
+                )
+                .padding(.bottom, 2)
             }
+            card { usage }
+            card { storageInspector }
         }
         .animation(animation, value: disk)
         .task { analyzer.scanIfNeeded() }
@@ -601,62 +525,21 @@ struct PanelDiskView: View {
         }
     }
 
-    private var wideSingleColumnLayout: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            summaryColumn
-            storageInspector
+    @ViewBuilder
+    private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        if isWide {
+            content().dashboardCard()
+        } else {
+            content().panelCard()
         }
     }
 
-    private var wideTwoColumnLayout: some View {
-        HStack(alignment: .top, spacing: 20) {
-            summaryColumn
-                .frame(width: 360)
-            storageInspector
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private var summaryColumn: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            usageSurface
-
-            HStack(spacing: isWide ? 14 : 8) {
-                capacityTile(label: L10n.diskUsedLabel, value: SystemFormat.bytes(disk.used), tint: usageTint)
-                capacityTile(label: L10n.diskFreeLabel, value: SystemFormat.bytes(disk.free), tint: .secondary)
-            }
-        }
-    }
-
-    private var usageSurface: some View {
-        VStack(spacing: 12) {
-            HStack(alignment: .center, spacing: 14) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(SystemFormat.percent(disk.usedFraction))
-                        .font(.app(size: 42, weight: .semibold))
-                        .tracking(-1.5)
-                        .monospacedDigit()
-                        .contentTransition(reduceMotion ? .identity : .numericText())
-
-                    Text("Disk used")
-                        .font(.app(.body, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer(minLength: 4)
-
-                StatRingGauge(
-                    fraction: disk.usedFraction,
-                    color: usageTint,
-                    lineWidth: 9,
-                    animation: animation
-                )
-                .frame(width: 70, height: 70)
-                .overlay {
-                    Image(systemName: "internaldrive")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(usageTint)
-                }
+    /// Ne kadar dolu, ne kadar yer var; çubuk ikisinin oranını gösteriyor.
+    private var usage: some View {
+        VStack(alignment: .leading, spacing: isWide ? 16 : 12) {
+            HStack(alignment: .top, spacing: 16) {
+                capacity(L10n.diskUsedLabel, disk.used, color: usageTint)
+                capacity(L10n.diskFreeLabel, disk.free, color: usageTint.opacity(0.3))
             }
 
             GeometryReader { geometry in
@@ -665,42 +548,48 @@ struct PanelDiskView: View {
                     Capsule()
                         .fill(usageTint)
                         .frame(width: geometry.size.width * CGFloat(disk.usedFraction))
-                        .animation(animation, value: disk.usedFraction)
                 }
             }
-            .frame(height: 6)
+            .frame(height: isWide ? 12 : 8)
+            .accessibilityHidden(true)
+
+            HStack {
+                Text(SystemFormat.percent(disk.usedFraction, decimals: 0))
+                Spacer(minLength: 8)
+                Text("\(L10n.s("Toplam", "Total", "Всего")): \(SystemFormat.bytes(disk.total))")
+            }
+            .font(.app(.caption, weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
         }
-        .padding(12)
-        .background(panelSurface)
     }
 
-    private func capacityTile(label: String, value: String, tint: Color) -> some View {
+    private func capacity(_ label: String, _ bytes: UInt64, color: Color) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
-                Circle().fill(tint).frame(width: 6, height: 6)
+            HStack(spacing: 6) {
+                Circle().fill(color).frame(width: 7, height: 7)
                 Text(label)
-                    .font(.app(.micro, weight: .medium))
+                    .font(.app(.caption, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-
-            Text(value)
-                .font(.app(.title, weight: .semibold))
+            Text(SystemFormat.bytes(bytes))
+                .font(.app(size: isWide ? 28 : 20, weight: .semibold))
                 .monospacedDigit()
                 .contentTransition(reduceMotion ? .identity : .numericText())
                 .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .minimumScaleFactor(0.6)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(panelSurface)
+        .accessibilityElement(children: .combine)
     }
 
     private var storageInspector: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text(L10n.storageLargestItems)
-                    .font(.app(.body, weight: .semibold))
+                    .font(.app(.bodyLarge, weight: .semibold))
 
                 Spacer(minLength: 0)
 
@@ -715,6 +604,7 @@ struct PanelDiskView: View {
                 .buttonStyle(.pressScale)
                 .disabled(analyzer.isScanning)
                 .help(L10n.storageScanAgain)
+                .accessibilityLabel(L10n.storageScanAgain)
             }
 
             if analyzer.isScanning && analyzer.items.isEmpty {
@@ -776,8 +666,15 @@ struct PanelDiskView: View {
         }
     }
 
+    /// Satır dolgusu uygulamanın listenin en büyüğüne oranı: bellek
+    /// sayfasındaki listeyle aynı okuma.
     private func storageRow(_ item: StorageCandidate) -> some View {
-        HStack(spacing: 9) {
+        let isHovered = hoveredID == item.id
+        let largest = max(analyzer.items.first?.allocatedSize ?? 0, 1)
+        let fraction = min(Double(item.allocatedSize) / Double(largest), 1)
+        let shape = RoundedRectangle(cornerRadius: Layout.Radius.medium, style: .continuous)
+
+        return HStack(spacing: isWide ? 12 : 9) {
             Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
                 .resizable()
                 .interpolation(.high)
@@ -785,7 +682,7 @@ struct PanelDiskView: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.name)
-                    .font(.app(.body, weight: .medium))
+                    .font(.app(isWide ? .headline : .body, weight: .medium))
                     .lineLimit(1)
 
                 Text(item.parentName)
@@ -797,7 +694,7 @@ struct PanelDiskView: View {
             Spacer(minLength: 4)
 
             Text(SystemFormat.bytes(item.allocatedSize))
-                .font(.app(.caption, weight: .semibold))
+                .font(.app(isWide ? .bodyLarge : .caption, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -811,6 +708,7 @@ struct PanelDiskView: View {
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
             .help(L10n.storageRevealInFinder)
+            .accessibilityLabel(L10n.storageRevealInFinder)
 
             // Sistem uygulamalarında düğme hiç çizilmiyor: SIP silmeye
             // izin vermiyor, basıp hata almak kullanıcıyı yanıltırdı.
@@ -828,18 +726,34 @@ struct PanelDiskView: View {
                     .frame(width: 18, height: 18)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(SystemPalette.danger.opacity(0.9))
+                // Her satırda kırmızı bir düğme listeyi uyarı gibi
+                // gösteriyordu: renk yalnızca satırın üstüne gelince.
+                .foregroundStyle(isHovered ? SystemPalette.danger : Color.secondary)
                 .disabled(analyzer.removingIDs.contains(item.id))
                 .help(L10n.storageMoveToTrash)
+                .accessibilityLabel(L10n.storageMoveToTrash)
             }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background {
-            RoundedRectangle(cornerRadius: Layout.Radius.medium, style: .continuous)
-                .fill(Color.primary.opacity(0.045))
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    shape.fill(Color.primary.opacity(isHovered ? 0.07 : 0.035))
+                    shape
+                        .fill(LinearGradient(
+                            colors: [SystemPalette.accent.opacity(0.26), SystemPalette.accent.opacity(0.10)],
+                            startPoint: .leading, endPoint: .trailing
+                        ))
+                        .frame(width: geometry.size.width * fraction)
+                }
+            }
         }
         .contentShape(Rectangle())
+        .onHover { inside in
+            // Komşu satırın girişi bu satırın çıkışından önce gelebiliyor.
+            if inside { hoveredID = item.id } else if isHovered { hoveredID = nil }
+        }
         .onTapGesture(count: 2) { analyzer.reveal(item) }
         .transition(
             reduceMotion
@@ -857,7 +771,7 @@ struct PanelDiskView: View {
 
 // MARK: - Panel primitives
 
-private func panelHeader(
+func panelHeader(
     symbol: String,
     title: String,
     subtitle: String? = nil,
@@ -888,6 +802,53 @@ private func panelHeader(
     }
 }
 
+/// Kart başlığı: küçük renkli daire ve ad.
+func panelCardTitle(symbol: String, title: String, tint: Color) -> some View {
+    HStack(spacing: 7) {
+        Image(systemName: symbol)
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(tint)
+            .frame(width: 20, height: 20)
+            .background(Circle().fill(tint.opacity(0.14)))
+            .accessibilityHidden(true)
+        Text(title)
+            .font(.app(.bodyLarge, weight: .semibold))
+            .lineLimit(1)
+    }
+}
+
+private func panelValue(_ text: String, size: CGFloat, reduceMotion: Bool) -> some View {
+    Text(text)
+        .font(.app(size: size, weight: .semibold))
+        .monospacedDigit()
+        .contentTransition(reduceMotion ? .identity : .numericText())
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
+}
+
+/// Bütünün dilimleri; kalan boşluk rayın kendisi.
+private func panelBar(_ parts: [(fraction: Double, color: Color)]) -> some View {
+    GeometryReader { geo in
+        let spacing: CGFloat = 2
+        let available = max(geo.size.width - spacing * CGFloat(max(parts.count - 1, 0)), 0)
+
+        ZStack(alignment: .leading) {
+            Capsule().fill(Color.primary.opacity(0.08))
+            HStack(spacing: spacing) {
+                ForEach(parts.indices, id: \.self) { index in
+                    let fraction = min(max(parts[index].fraction, 0), 1)
+                    Capsule()
+                        .fill(parts[index].color)
+                        .frame(width: fraction > 0.002 ? max(available * fraction, 4) : 0)
+                }
+            }
+        }
+    }
+    .frame(height: 8)
+    .clipShape(Capsule())
+    .accessibilityHidden(true)
+}
+
 private func compactPill(_ label: String, _ value: String, tint: Color? = nil) -> some View {
     HStack(spacing: 5) {
         if !label.isEmpty {
@@ -913,6 +874,15 @@ private var panelSurface: some View {
             RoundedRectangle(cornerRadius: Layout.Radius.large, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.055), lineWidth: 0.5)
         }
+}
+
+extension View {
+    /// Dar paneldeki kart: `dashboardCard()`'ın küçük ölçülü karşılığı.
+    func panelCard() -> some View {
+        padding(12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background { panelSurface }
+    }
 }
 
 private func unavailablePanel(_ text: String, symbol: String) -> some View {
@@ -972,84 +942,24 @@ struct PanelNetworkView: View {
     let network: NetworkStats
     let reduceMotion: Bool
     let animation: Animation?
-    /// Ana penceredeki ağ sayfası panelden çok daha geniş: grafikler
-    /// yükselip daha uzun bir geçmiş penceresi gösteriyor. Dar panelde
-    /// aynı örnek sayısı çizgileri birbirine yapıştırıyordu.
-    var isWide = false
 
     var body: some View {
-        Group {
-            if isWide {
-                // "Şu an" ile "bugün" iki ayrı soruyu yanıtlıyor: biri hız,
-                // öteki tüketim. Geniş pencerede yan yana duruyorlar; alt
-                // alta dizildiklerinde sayfanın yarısı boş kalıyordu.
-                // Sığmadığında kendiliğinden tek sütuna iniyorlar.
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 18) {
-                        liveBlock.frame(maxWidth: .infinity, alignment: .leading)
-                        todayBlock.frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(minWidth: 640)
-
-                    singleColumn
-                }
-            } else {
-                singleColumn
-            }
+        VStack(alignment: .leading, spacing: 10) {
+            header
+                .padding(.bottom, 2)
+            liveRates
+            usageCard
         }
         .animation(animation, value: network)
     }
 
-    private var singleColumn: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            liveBlock
-            Divider().opacity(0.25)
-            todayBlock
-        }
-    }
-
-    /// "Şu an": arayüz kimliği, iki yönün kartları ve son saniyelerin seyri.
-    private var liveBlock: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            // Ana pencerede kimlik zaten üst şeritteki sayfa rozetinde
-            // gösteriliyor (bkz. `PageToolbarBadge`) — burada tekrarlanırsa
-            // "Network Activity" iki kez yazılmış olurdu. Kenar panelinde
-            // o rozet yok, kimlik yalnızca burada.
-            if !isWide {
-                header
-            }
-            liveRates
-
-            // Kenar panelinde kartlardaki kıvrımlar zaten aynı seyri
-            // gösteriyor; çift çubuk grafik yalnızca ana pencerede.
-            if isWide {
-                StatDualBarChart(
-                    up: network.uploadHistory,
-                    down: network.downloadHistory,
-                    upColor: Self.uploadColor,
-                    downColor: Self.downloadColor,
-                    height: 76,
-                    capacity: 60
-                )
-            }
-        }
-    }
-
-    /// "Bugün": günlük toplamlar ve otuz günün seyri.
-    private var todayBlock: some View {
+    /// Günlük toplamlar ve son yedi gün.
+    private var usageCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             usageSummary
             historyColumns
-            if isWide {
-                StatBarChart(
-                    samples: network.dailyTotals.map(Double.init),
-                    normalizesToPeak: true,
-                    height: 76,
-                    capacity: 30
-                )
-            } else {
-                dailyUsageList
-            }
+            Divider().opacity(0.3)
+            dailyUsageList
 
             // Panel ile Ayarlar aynı gerçeği söylemeli: ajan kayıtlıysa
             // geçmiş kapalıyken de birikiyor, değilse birikmiyor. Kayıtlı
@@ -1060,6 +970,7 @@ struct PanelNetworkView: View {
                 .foregroundStyle(NetworkHistoryStore.shared.isAgentSilent ? .secondary : .tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .panelCard()
     }
 
     private var historyHint: String {
@@ -1118,11 +1029,10 @@ struct PanelNetworkView: View {
     static let downloadColor = SystemPalette.secondary
     static let uploadColor = SystemPalette.warning
 
-    /// İki yön iki kart: üstte biriken toplam, sağda anlık hız, altında o
-    /// yönün kendi kıvrımı. Tek satırlık bir hız sayısı "şu an ne oluyor"
-    /// sorusunu yanıtlıyordu ama "az önce ne oldu" sorusunu değil.
+    /// İki yön iki kart: büyük sayı anlık hız, altında açılıştan beri
+    /// biriken toplam ve o yönün kendi kıvrımı.
     private var liveRates: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             rateTile(
                 label: L10n.networkDownloadLabel,
                 total: network.totalReceived,
@@ -1140,6 +1050,7 @@ struct PanelNetworkView: View {
                 color: Self.uploadColor
             )
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func rateTile(
@@ -1150,61 +1061,46 @@ struct PanelNetworkView: View {
         symbolName: String,
         color: Color
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 7) {
                 Image(systemName: symbolName)
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(color)
-
+                    .frame(width: 20, height: 20)
+                    .background(Circle().fill(color.opacity(0.14)))
                 Text(label)
                     .font(.app(.body, weight: .semibold))
-
-                Spacer(minLength: 4)
+                    .lineLimit(1)
             }
 
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(SystemFormat.bytes(total))
-                    .font(.app(.titleLarge, weight: .semibold))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(SystemFormat.rate(rate))
+                    .font(.app(size: 19, weight: .semibold))
                     .monospacedDigit()
-                    .tracking(-0.2)
                     .contentTransition(reduceMotion ? .identity : .numericText())
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-
-                Spacer(minLength: 4)
-
-                Text(SystemFormat.rate(rate))
-                    .font(.app(.caption, weight: .medium))
+                    .minimumScaleFactor(0.6)
+                Text("\(L10n.networkSinceBootLabel): \(SystemFormat.bytes(total))")
+                    .font(.app(.micro))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
-                    .contentTransition(reduceMotion ? .identity : .numericText())
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .minimumScaleFactor(0.7)
             }
 
-            // Kıvrım kartın dibine oturuyor: kutunun içinde yüzen bir
-            // grafik değil, kartın kendi tabanı gibi okunuyor.
             StatSparkline(samples: history, color: color, capacity: 40)
-                .frame(height: isWide ? 42 : 30)
+                .frame(height: 30)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
-        .background {
-            RoundedRectangle(cornerRadius: Layout.Radius.medium, style: .continuous)
-                .fill(Color.primary.opacity(0.055))
-        }
+        .panelCard()
+        .accessibilityElement(children: .combine)
     }
 
     private var usageSummary: some View {
-        HStack(alignment: .firstTextBaseline) {
+        HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(L10n.networkTodayLabel)
-                    .font(.app(.caption, weight: .semibold))
-                    .kerning(0.4)
-                    .foregroundStyle(.tertiary)
-                    .textCase(.uppercase)
+                    .font(.app(.caption, weight: .medium))
+                    .foregroundStyle(.secondary)
 
                 Text(SystemFormat.bytes(network.today))
                     .font(.app(size: 27, weight: .semibold))
@@ -1212,12 +1108,6 @@ struct PanelNetworkView: View {
                     .tracking(-0.6)
                     .contentTransition(reduceMotion ? .identity : .numericText())
             }
-
-            Spacer(minLength: 8)
-
-            Image(systemName: "chart.bar.xaxis")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.tertiary)
         }
     }
 
@@ -1253,11 +1143,6 @@ struct PanelNetworkView: View {
                 }
             }
         }
-        .padding(10)
-        .background(
-            RoundedRectangle(cornerRadius: Layout.Radius.medium, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
-        )
     }
 
     private var historyColumns: some View {

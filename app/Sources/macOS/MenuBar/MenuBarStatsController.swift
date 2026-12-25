@@ -256,6 +256,7 @@ final class MenuBarStatsController {
                     self?.openMainWindow?()
                 }
             )
+            .font(.app(.body))
             .tint(Color.appAccent)
         )
         hostingController.sizingOptions = [.preferredContentSize]

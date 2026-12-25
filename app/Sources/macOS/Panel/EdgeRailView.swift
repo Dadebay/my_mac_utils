@@ -27,6 +27,8 @@ struct EdgeRailView: View {
   @AppStorage(PanelSettings.showProcessorIconKey) private var showProcessorIcon = false
   @AppStorage(PanelSettings.showVolumeIconKey) private var showVolumeIcon = false
   @AppStorage(PanelSettings.showKeyboardCleanIconKey) private var showKeyboardCleanIcon = false
+  @AppStorage(PanelSettings.showWalletIconKey) private var showWalletIcon = true
+  @AppStorage(PanelSettings.showTorrentIconKey) private var showTorrentIcon = true
   @AppStorage(PanelSettings.showPinIconKey) private var showPinIcon = true
   @AppStorage(PanelSettings.showSettingsIconKey) private var showSettingsIcon = true
   @AppStorage(PanelSettings.showWindowSwitcherIconKey) private var showWindowSwitcherIcon = true
@@ -35,7 +37,7 @@ struct EdgeRailView: View {
     [
       showTasksIcon, showAddIcon, showCompletedIcon, showFoldersIcon,
       showMemoryIcon, showClipboardIcon, showNetworkIcon, showBatteryIcon, showDiskIcon,
-      showProcessorIcon, showVolumeIcon, showKeyboardCleanIcon,
+      showProcessorIcon, showVolumeIcon, showKeyboardCleanIcon, showWalletIcon, showTorrentIcon,
       showPinIcon, showWindowSwitcherIcon, showSettingsIcon,
     ]
   }
@@ -50,11 +52,11 @@ struct EdgeRailView: View {
     reduceMotion ? .easeOut(duration: 0.12) : Motion.iconVisibility
   }
 
-  var body: some View {
-    VStack(spacing: 0) {
+  @ViewBuilder
+  private var iconButtons: some View {
       if showTasksIcon {
         RailIconButton(
-          systemName: "checklist", badge: activeTasks.count, isActive: controller.content == .tasks,
+          systemName: "checklist", title: L10n.activeTasks, badge: activeTasks.count, isActive: controller.content == .tasks,
           selectionNamespace: selectionNamespace,
           action: { controller.selectContent(.tasks) }
         )
@@ -62,14 +64,14 @@ struct EdgeRailView: View {
       }
       if showAddIcon {
         RailIconButton(
-          systemName: "plus", selectionNamespace: selectionNamespace,
-          action: { controller.selectContent(.tasks) }
+          systemName: "plus", title: L10n.s("Hızlı ekle", "Quick add", "Быстро добавить"), selectionNamespace: selectionNamespace,
+          action: { controller.focusQuickAdd() }
         )
         .transition(iconTransition)
       }
       if showCompletedIcon {
         RailIconButton(
-          systemName: "checkmark.circle", isActive: controller.content == .completed,
+          systemName: "checkmark.circle", title: L10n.s("Tamamlananlar", "Completed", "Завершённые"), isActive: controller.content == .completed,
           selectionNamespace: selectionNamespace,
           action: { controller.selectContent(.completed) }
         )
@@ -77,7 +79,7 @@ struct EdgeRailView: View {
       }
       if showFoldersIcon {
         RailIconButton(
-          systemName: "tray.full", isActive: controller.content == .folders,
+          systemName: "tray.full", title: L10n.shelfTitle, isActive: controller.content == .folders,
           selectionNamespace: selectionNamespace,
           action: { controller.selectContent(.folders) }
         )
@@ -113,7 +115,7 @@ struct EdgeRailView: View {
       }
       if showMemoryIcon {
         RailIconButton(
-          systemName: "memorychip", isActive: controller.content == .memory,
+          systemName: "memorychip", title: L10n.systemMonitorTitle, isActive: controller.content == .memory,
           selectionNamespace: selectionNamespace,
           action: { controller.selectContent(.memory) }
         )
@@ -121,7 +123,7 @@ struct EdgeRailView: View {
       }
       if showClipboardIcon {
         RailIconButton(
-          systemName: "doc.on.clipboard", isActive: controller.content == .clipboard,
+          systemName: "doc.on.clipboard", title: L10n.s("Pano", "Clipboard", "Буфер обмена"), isActive: controller.content == .clipboard,
           selectionNamespace: selectionNamespace,
           action: { controller.selectContent(.clipboard) }
         )
@@ -129,7 +131,7 @@ struct EdgeRailView: View {
       }
       if showNetworkIcon {
         RailIconButton(
-          systemName: "globe", isActive: controller.content == .network,
+          systemName: "globe", title: L10n.networkActivityLabel, isActive: controller.content == .network,
           selectionNamespace: selectionNamespace,
           action: { controller.selectContent(.network) }
         )
@@ -137,7 +139,7 @@ struct EdgeRailView: View {
       }
       if showBatteryIcon {
         RailIconButton(
-          systemName: "battery.100percent", isActive: controller.content == .battery,
+          systemName: "battery.100percent", title: L10n.batteryLabel, isActive: controller.content == .battery,
           selectionNamespace: selectionNamespace,
           action: { controller.selectContent(.battery) }
         )
@@ -145,7 +147,7 @@ struct EdgeRailView: View {
       }
       if showDiskIcon {
         RailIconButton(
-          systemName: "internaldrive", isActive: controller.content == .disk,
+          systemName: "internaldrive", title: L10n.diskLabel, isActive: controller.content == .disk,
           selectionNamespace: selectionNamespace,
           action: { controller.selectContent(.disk) }
         )
@@ -153,7 +155,7 @@ struct EdgeRailView: View {
       }
       if showProcessorIcon {
         RailIconButton(
-          systemName: "cpu", isActive: controller.content == .processor,
+          systemName: "cpu", title: L10n.processorLoadLabel, isActive: controller.content == .processor,
           selectionNamespace: selectionNamespace,
           action: { controller.selectContent(.processor) }
         )
@@ -161,7 +163,7 @@ struct EdgeRailView: View {
       }
       if showVolumeIcon {
         RailIconButton(
-          systemName: "speaker.wave.2", isActive: controller.content == .volume,
+          systemName: "speaker.wave.2", title: L10n.s("Ses", "Volume", "Звук"), isActive: controller.content == .volume,
           selectionNamespace: selectionNamespace,
           action: { controller.selectContent(.volume) }
         )
@@ -169,15 +171,34 @@ struct EdgeRailView: View {
       }
       if showKeyboardCleanIcon {
         RailIconButton(
-          systemName: "keyboard", isActive: controller.content == .keyboardClean,
+          systemName: "keyboard", title: L10n.keyboardCleanTitle, isActive: controller.content == .keyboardClean,
           selectionNamespace: selectionNamespace,
           action: { controller.selectContent(.keyboardClean) }
+        )
+        .transition(iconTransition)
+      }
+      if showWalletIcon {
+        RailIconButton(
+          systemName: "wallet.bifold", title: WL.pageTitle, isActive: controller.content == .wallet,
+          selectionNamespace: selectionNamespace,
+          action: { controller.selectContent(.wallet) }
+        )
+        .transition(iconTransition)
+      }
+      if showTorrentIcon {
+        RailIconButton(
+          systemName: "arrow.down.circle", title: "Torrent", isActive: controller.content == .torrent,
+          selectionNamespace: selectionNamespace,
+          action: { controller.selectContent(.torrent) }
         )
         .transition(iconTransition)
       }
       if showPinIcon {
         RailIconButton(
           systemName: controller.mode == .pinned ? "pin.fill" : "pin",
+          title: controller.mode == .pinned
+            ? L10n.s("Sabitlemeyi kaldır", "Unpin panel", "Открепить панель")
+            : L10n.s("Paneli sabitle", "Pin panel", "Закрепить панель"),
           isActive: controller.mode == .pinned,
           selectionID: "rail-pin-selection", selectionNamespace: selectionNamespace,
           action: {
@@ -189,41 +210,47 @@ struct EdgeRailView: View {
       }
       if showWindowSwitcherIcon {
         RailIconButton(
-          systemName: "rectangle.on.rectangle", selectionNamespace: selectionNamespace,
+          systemName: "rectangle.on.rectangle", title: L10n.windowSwitcherSection, selectionNamespace: selectionNamespace,
           action: { switcherController.toggleSummon() }
         )
         .transition(iconTransition)
       }
       if showSettingsIcon {
         RailIconButton(
-          systemName: "gear", selectionNamespace: selectionNamespace,
+          systemName: "gear", title: L10n.settingsTitle, selectionNamespace: selectionNamespace,
           action: { controller.openSettings?() }
         )
         .transition(iconTransition)
       }
+  }
+
+  var body: some View {
+    Group {
+      if controller.edge.isHorizontal {
+        HStack(spacing: 0) { iconButtons }
+          .frame(height: railWidth)
+          .padding(.horizontal, 16)
+          .overlay(alignment: .leading) { dragHandle(horizontal: true) }
+      } else {
+        VStack(spacing: 0) { iconButtons }
+          .frame(width: railWidth)
+          .padding(.vertical, 16)
+          .overlay(alignment: .top) { dragHandle(horizontal: false) }
+      }
     }
     .animation(iconAnimation, value: iconVisibility)
-    .frame(width: railWidth)
-    // `PanelSettings.railHeight` bu 16 + ikonlar + 16 formülüyle
-    // hesaplanıyor. Görünümde padding olmayınca dar kabuk pencerenin
-    // içinde ortalanıyor, açık kabuk ise yüksekliği tamamen dolduruyor;
-    // sonuçta açılışta bütün ray yaklaşık 16 pt yer değiştiriyordu.
-    .padding(.vertical, 16)
-    .overlay(alignment: .top) {
-      dragHandle
-    }
     .accessibilityElement(children: .contain)
   }
 
   /// Sürükleme yalnızca üstteki tutamaktan başlar. Önceki sürüm jesti bütün
   /// ray üzerine koyduğu için Button'ın press jestiyle yarışıyor, küçük fare
   /// hareketlerinde tıklamayı yutup açık widget'ı ekranda bırakabiliyordu.
-  private var dragHandle: some View {
+  private func dragHandle(horizontal: Bool) -> some View {
     Capsule(style: .continuous)
       .fill(isDragging ? Color.white.opacity(0.42) : Color.white.opacity(0.18))
-      .frame(width: 18, height: 3)
-      .frame(maxWidth: .infinity)
-      .frame(height: 16)
+      .frame(width: horizontal ? 3 : 18, height: horizontal ? 18 : 3)
+      .frame(width: horizontal ? 16 : nil, height: horizontal ? nil : 16)
+      .frame(maxWidth: horizontal ? nil : .infinity, maxHeight: horizontal ? .infinity : nil)
       .contentShape(Rectangle())
       .help(L10n.s("Paneli taşı", "Move panel", "Переместить панель"))
       .gesture(
@@ -232,8 +259,10 @@ struct EdgeRailView: View {
             if !isDragging {
               isDragging = true
               controller.beginDrag()
+              // Sonraki olayları pencere izleyicisi takip eder; ray kopunca
+              // bu görünüm kaldırılır ve SwiftUI jesti devam edemez.
+              controller.updateDrag()
             }
-            controller.updateDrag()
           }
           .onEnded { _ in
             isDragging = false

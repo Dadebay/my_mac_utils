@@ -77,6 +77,7 @@ struct SwitcherOverlayView: View {
             }
         }
         .padding(20)
+        .font(.app(.bodyLarge))
         .fixedSize()
         // "Dışarı tıklayınca kapat" yalnızca zemine bağlı: daha önce tüm
         // yığının üstündeydi ve kartların kendi dokunma hedefiyle
@@ -115,12 +116,6 @@ struct SwitcherOverlayView: View {
         @State private var thumbnailVisible = false
 
         private var isHighlighted: Bool { isSelected || isHovering }
-
-        /// Küçük resmi olmayan giriş: pencere ekranda değil (hepsi simge
-        /// durumunda) — kart, macOS'un kendi uygulama değiştiricisindeki
-        /// gibi büyük bir uygulama logosu ve altında küçük bir "simge
-        /// durumunda" göstergesiyle çizilir.
-        private var isIconOnly: Bool { window.thumbnail == nil }
 
         /// Çerçeve yalnızca seçimi/hover'ı anlatır ve kartın TAMAMINI sarar —
         /// pencere görüntüsünün kendisi hiçbir kalıba sokulmaz.
@@ -173,8 +168,7 @@ struct SwitcherOverlayView: View {
                         .foregroundStyle(.white)
                         .lineLimit(1)
 
-                    // Pencere Dock'ta simge durumunda — kart yine de son
-                    // görüntüsünü gösterdiği için ayırt edici bir işaret gerek.
+                    // Dock'ta simge durumundaki pencereyi ayırt et.
                     if window.isMinimized {
                         Image(systemName: "minus.circle.fill")
                             .font(.system(size: 10))
@@ -196,7 +190,7 @@ struct SwitcherOverlayView: View {
                 }
 
                 ZStack(alignment: .topLeading) {
-                    if let thumbnail = window.thumbnail {
+                    if let thumbnail = window.isMinimized ? nil : window.thumbnail {
                         // Pencere olduğu gibi, yalnızca küçültülerek çizilir:
                         // ne kırpılır ne de yuvarlak bir kalıba sokulur.
                         Image(nsImage: thumbnail)

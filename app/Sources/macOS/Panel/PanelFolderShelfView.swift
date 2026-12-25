@@ -543,11 +543,7 @@ extension View {
     @ViewBuilder
     func folderSurfaceFrame(isCompact: Bool) -> some View {
         if isCompact {
-            frame(
-                width: PanelSettings.panelWidth,
-                height: PanelSettings.effectivePanelHeight,
-                alignment: .top
-            )
+            edgePanelContentFrame()
         } else {
             // Geniş pencerede satırlar sayfanın karşı ucuna kadar uzayıp
             // okunmaz hâle gelmesin.

@@ -43,6 +43,8 @@ public enum WindowSwitcherSettings {
     public static let fadeOutEnabledKey = "switcher.fadeOutEnabled"
     public static let fadeInPreviewEnabledKey = "switcher.fadeInPreviewEnabled"
 
+    public static let dockPreviewEnabledKey = "dockPreview.enabled"
+
     public static let defaultModifier: SwitcherModifier = .option
     public static let defaultTriggerKeyCode = 48 // Tab
     public static let defaultTriggerKeyLabel = "Tab"
@@ -88,6 +90,11 @@ public enum WindowSwitcherSettings {
     /// Kart küçük resimleri yüklenince belirme animasyonu (fade-in).
     public static var fadeInPreviewEnabled: Bool {
         UserDefaults.standard.object(forKey: fadeInPreviewEnabledKey) as? Bool ?? defaultFadeInPreviewEnabled
+    }
+
+    /// Dock simgesinin üstüne gelince pencere önizlemesi.
+    public static var dockPreviewEnabled: Bool {
+        UserDefaults.standard.object(forKey: dockPreviewEnabledKey) as? Bool ?? true
     }
 
     @MainActor

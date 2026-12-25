@@ -76,11 +76,11 @@ struct LiquidBubbleView: View {
                 }
             }
             .animation(
-                reduceMotion || isDragging ? nil : .spring(response: 0.34, dampingFraction: 0.97),
+                reduceMotion || controller.isDragActive ? nil : .spring(response: 0.34, dampingFraction: 0.97),
                 value: controller.liquidBubbleCenter
             )
             .animation(
-                reduceMotion || isDragging ? nil : .spring(response: 0.34, dampingFraction: 0.97),
+                reduceMotion || controller.isDragActive ? nil : .spring(response: 0.34, dampingFraction: 0.97),
                 value: controller.liquidPinch
             )
     }

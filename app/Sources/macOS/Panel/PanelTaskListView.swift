@@ -6,6 +6,7 @@ struct PanelTaskListView: View {
     @Query private var tasks: [Task]
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalPanelSize) private var horizontalSize
     let showCompleted: Bool
 
     /// Tik anında görünür, kısa bir geri alma aralığından sonra satır doğal
@@ -91,29 +92,24 @@ struct PanelTaskListView: View {
                 PanelQuickAddView()
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .frame(width: PanelSettings.panelWidth, height: PanelSettings.effectivePanelHeight, alignment: .top)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .edgePanelContentFrame(compactHeight: compactHeight)
+    }
+
+    /// Yatay açılır panel, boş veya kısa liste için masaüstünü gereksiz kaplamaz.
+    private var compactHeight: CGFloat {
+        let listHeight: CGFloat = visibleTasks.isEmpty ? 124 : max(124, CGFloat(visibleTasks.count) * 58)
+        return 28 + 28 + 10 + listHeight + (showCompleted ? 0 : 49)
     }
 
     private var header: some View {
         HStack(spacing: 10) {
-            Image(systemName: showCompleted ? "checkmark.circle.fill" : "checklist")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(showCompleted ? SystemPalette.positive : Color.appAccent)
-                .frame(width: 28, height: 28)
-                .background {
-                    RoundedRectangle(cornerRadius: Layout.Radius.medium, style: .continuous)
-                        .fill(
-                            (showCompleted ? SystemPalette.positive : Color.appAccent)
-                                .opacity(0.14)
-                        )
-                }
-
-            Text(showCompleted ? L10n.completedTasks : L10n.activeTasks)
-                .font(.app(.titleLarge, weight: .semibold))
-
-            Spacer(minLength: 0)
+            panelHeader(
+                symbol: showCompleted ? "checkmark.circle.fill" : "checklist",
+                title: showCompleted ? L10n.completedTasks : L10n.activeTasks,
+                tint: showCompleted ? SystemPalette.positive : .appAccent
+            )
 
             Text("\(visibleTasks.count)")
                 .font(.app(.body, weight: .semibold))
@@ -191,13 +187,9 @@ struct PanelTaskListView: View {
             RoundedRectangle(cornerRadius: Layout.Radius.medium, style: .continuous)
                 .fill(
                     Color.primary.opacity(
-                        isHovered ? 0.075 : (isChecked ? 0.025 : 0.042)
+                        isHovered ? 0.07 : 0.035
                     )
                 )
-                .overlay {
-                    RoundedRectangle(cornerRadius: Layout.Radius.medium, style: .continuous)
-                        .strokeBorder(Color.white.opacity(isHovered ? 0.07 : 0.035), lineWidth: 0.5)
-                }
         }
         .contentShape(RoundedRectangle(cornerRadius: Layout.Radius.medium, style: .continuous))
         .onHover { inside in
@@ -211,22 +203,35 @@ struct PanelTaskListView: View {
         .animation(listAnimation, value: isDeparting)
     }
 
+    @ViewBuilder
     private var emptyState: some View {
-        VStack(spacing: 8) {
-            Image(systemName: showCompleted ? "checkmark.circle" : "checklist")
-                .font(.system(size: 22, weight: .medium))
-                .foregroundStyle(.tertiary)
-
-            Text(showCompleted ? L10n.emptyCompleted : L10n.emptyTasks)
-                .font(.app(.body, weight: .medium))
-                .foregroundStyle(.secondary)
+        if horizontalSize != nil {
+            VStack(spacing: 7) {
+                Image(systemName: showCompleted ? "checkmark.circle" : "checkmark")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(Color.appAccent.opacity(0.9))
+                    .frame(width: 38, height: 38)
+                    .background(Color.appAccent.opacity(0.1), in: Circle())
+                Text(showCompleted
+                     ? L10n.s("Henüz tamamlanan görev yok", "No completed tasks yet", "Пока нет завершённых задач")
+                     : L10n.s("Her şey tamam", "You're all caught up", "Всё готово"))
+                    .font(.app(.headline, weight: .medium))
+                Text(showCompleted
+                     ? L10n.s("Tamamladığın görevler burada görünür.", "Finished tasks will appear here.", "Завершённые задачи появятся здесь.")
+                     : L10n.s("Yeni görevini aşağıdan ekleyebilirsin.", "Add your next task below.", "Добавьте следующую задачу ниже."))
+                    .font(.app(.body))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 108)
+            .transition(.opacity)
+        } else {
+            PageEmptyState(
+                symbol: showCompleted ? "checkmark.circle" : "checklist",
+                title: showCompleted ? L10n.emptyCompleted : L10n.emptyTasks
+            )
+            .padding(.top, 24)
+            .transition(.opacity)
         }
-        .frame(maxWidth: .infinity, minHeight: 120)
-        .background {
-            RoundedRectangle(cornerRadius: Layout.Radius.large, style: .continuous)
-                .fill(Color.primary.opacity(0.035))
-        }
-        .transition(.opacity)
     }
 
     private var checkAnimation: Animation? {

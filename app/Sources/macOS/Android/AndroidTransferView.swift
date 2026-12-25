@@ -60,6 +60,9 @@ struct AndroidTransferView: View {
         // şeridi görünmez oluyordu (kullanıcı bildirdi).
         VStack(spacing: 0) {
             deviceHeader(device)
+            if canBrowse(device), let serial = device.serial {
+                internetNotice(serial: serial)
+            }
 
             Divider().opacity(0.4)
 
@@ -90,6 +93,58 @@ struct AndroidTransferView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
+    /// Telefonun internetini aç/kapat. Açıklaması kapalıyken ipucunda,
+    /// açılınca ya da hata olunca `internetNotice` satırında duruyor: nadiren
+    /// kullanılan bir anahtar dosyaların üstünde sürekli bir bant tutmasın.
+    private func internetToggle(serial: String) -> some View {
+        let internet = PhoneInternet.shared
+        return HStack(spacing: 8) {
+            if internet.isBusy { ProgressView().controlSize(.small) }
+            Text(L10n.s("USB internet", "USB internet", "USB-интернет"))
+                .font(.app(.body))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .accessibilityHidden(true)
+            Toggle(L10n.phoneInternetTitle, isOn: Binding(
+                get: { internet.activeSerial == serial },
+                set: { on in
+                    if on {
+                        _Concurrency.Task { await internet.turnOn(serial: serial) }
+                    } else {
+                        internet.turnOff()
+                    }
+                }
+            ))
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .labelsHidden()
+            .disabled(internet.isBusy)
+            .accessibilityHint(L10n.phoneInternetOffDetail)
+        }
+        .help("\(L10n.phoneInternetTitle)\n\(L10n.phoneInternetOffDetail)")
+    }
+
+    @ViewBuilder
+    private func internetNotice(serial: String) -> some View {
+        let internet = PhoneInternet.shared
+        if internet.errorMessage != nil || internet.activeSerial == serial {
+            let text = internet.errorMessage
+                ?? "\(L10n.phoneInternetOnDetail) \(L10n.phoneInternetOffDetail)"
+            HStack(spacing: 7) {
+                Image(systemName: internet.errorMessage == nil ? "network" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(internet.errorMessage == nil ? Color.green : SystemPalette.warning)
+                Text(text)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .help(text)
+                Spacer(minLength: 0)
+            }
+            .font(.app(.micro))
+            .padding(.horizontal, 14)
+            .padding(.bottom, 9)
+        }
+    }
+
     private func browser(for serial: String) -> some View {
         let model = browsers[serial] ?? {
             let created = AndroidBrowserModel(serial: serial)
@@ -107,11 +162,12 @@ struct AndroidTransferView: View {
     }
 
     private func deviceHeader(_ device: AndroidDevice) -> some View {
-        HStack(alignment: .center, spacing: 14) {
+        HStack(alignment: .center, spacing: 12) {
             Image(systemName: "iphone.gen3")
-                .font(.system(size: 26, weight: .light))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 30)
+                .font(.system(size: 24, weight: .light))
+                .foregroundStyle(Color.appAccent)
+                .frame(width: 26)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(device.displayName)
@@ -119,34 +175,42 @@ struct AndroidTransferView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
 
-                HStack(spacing: 8) {
-                  if !device.isApple {
-                    badge(on: device.hasFileTransfer, text: L10n.androidBadgeFileTransfer)
-                    badge(on: device.hasDebugging, text: L10n.androidBadgeDebugging)
-                  }
+                if !device.isApple {
+                    HStack(spacing: 8) {
+                        badge(on: device.hasFileTransfer, text: L10n.androidBadgeFileTransfer)
+                        badge(on: device.hasDebugging, text: L10n.androidBadgeDebugging)
+                    }
                 }
             }
 
-            Spacer(minLength: 16)
+            Spacer(minLength: 12)
+
+            if canBrowse(device), let serial = device.serial {
+                internetToggle(serial: serial)
+            }
 
             // Depolama en sık sorulan şey: ne kadar yer var, ne kadar
             // dolabilir. Rakam ve çubuk birlikte — çubuk oranı bir
             // bakışta, rakam kesin değeri veriyor.
             if let storage = browsers[device.serial ?? ""]?.storage {
+                Divider().frame(height: 30).opacity(0.4)
                 storageSummary(storage)
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 14)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+    }
+
+    private func canBrowse(_ device: AndroidDevice) -> Bool {
+        !device.isApple && AndroidFileService.isAvailable && device.hasDebugging
     }
 
     private func storageSummary(_ storage: AndroidStorage) -> some View {
-        VStack(alignment: .trailing, spacing: 5) {
-            HStack(spacing: 5) {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(SystemFormat.bytes(storage.free))
-                    .font(.app(.title, weight: .semibold))
+                    .font(.app(.body, weight: .semibold))
                     .monospacedDigit()
-                    .foregroundStyle(Color.green)
                 Text(L10n.androidStorageFreeSuffix)
                     .font(.app(.body))
                     .foregroundStyle(.secondary)
@@ -157,28 +221,36 @@ struct AndroidTransferView: View {
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.primary.opacity(0.12))
                     Capsule()
-                        .fill(storage.usedFraction > 0.9 ? Color.red : Color.accentColor)
+                        .fill(storage.usedFraction > 0.9 ? Color.red : Color.appAccent)
                         .frame(width: max(geo.size.width * storage.usedFraction, 3))
                 }
             }
-            .frame(width: 190, height: 5)
+            .frame(height: 4)
 
             Text(L10n.androidStorageUsedOfTotal(
                 SystemFormat.bytes(storage.used), SystemFormat.bytes(storage.total)
             ))
             .font(.app(.micro))
             .monospacedDigit()
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(.secondary)
         }
+        .lineLimit(1)
+        // Çubuk metnin genişliğini alıyor, satırın kalanını değil.
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityElement(children: .combine)
     }
 
     private func badge(on: Bool, text: String) -> some View {
         HStack(spacing: 4) {
             Image(systemName: on ? "checkmark.circle.fill" : "xmark.circle")
                 .font(.system(size: 9, weight: .bold))
-            Text(text).font(.app(.micro, weight: .medium))
+                .foregroundStyle(on ? Color.green : Color.secondary)
+            Text(text)
+                .font(.app(.micro))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
-        .foregroundStyle(on ? Color.green : Color.secondary)
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - Durum ekranları
@@ -207,16 +279,19 @@ struct AndroidTransferView: View {
 
     private var emptyState: some View {
         stateScreen {
-        VStack(spacing: 10) {
+        VStack(spacing: 14) {
             Image(systemName: "cable.connector")
-                .font(.system(size: 30, weight: .light))
-                .foregroundStyle(.tertiary)
+                .font(.system(size: 28, weight: .medium))
+                .foregroundStyle(Color.appAccent)
+                .frame(width: 70, height: 70)
+                .background(Color.appAccent.opacity(0.10),
+                            in: RoundedRectangle(cornerRadius: 18))
 
             Text(L10n.androidNoDeviceTitle)
-                .font(.app(.title, weight: .semibold))
+                .font(.app(size: 21, weight: .semibold))
 
             Text(L10n.androidNoDeviceDetail)
-                .font(.app(.body))
+                .font(.app(.bodyLarge))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 // Genişlik önce sınırlanıyor, sarma ölçümü sonra.
@@ -228,13 +303,16 @@ struct AndroidTransferView: View {
 
     private func message(symbol: String, title: String, detail: String) -> some View {
         stateScreen {
-            VStack(spacing: 9) {
+            VStack(spacing: 14) {
                 Image(systemName: symbol)
-                    .font(.system(size: 26, weight: .light))
-                    .foregroundStyle(.tertiary)
-                Text(title).font(.app(.title, weight: .semibold))
+                    .font(.system(size: 26, weight: .medium))
+                    .foregroundStyle(Color.appAccent)
+                    .frame(width: 66, height: 66)
+                    .background(Color.appAccent.opacity(0.10),
+                                in: RoundedRectangle(cornerRadius: 16))
+                Text(title).font(.app(size: 21, weight: .semibold))
                 Text(detail)
-                    .font(.app(.body))
+                    .font(.app(.bodyLarge))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 420)
@@ -257,6 +335,7 @@ private struct AndroidFileBrowser: View {
     var body: some View {
         VStack(spacing: 0) {
             toolbar
+            if model.isSelecting { selectionBar }
 
             if let error = model.errorMessage {
                 errorBar(error)
@@ -308,18 +387,30 @@ private struct AndroidFileBrowser: View {
         }
     }
 
+    /// Pencere daraldıkça önce süzgeç menüye iniyor, sonra düğmeler simgeye;
+    /// yol çubuğuna yer kalsın.
     private var toolbar: some View {
+        ViewThatFits(in: .horizontal) {
+            toolbar(compact: false)
+            toolbar(compact: true)
+            toolbar(compact: true).labelStyle(.iconOnly)
+        }
+    }
+
+    private func toolbar(compact: Bool) -> some View {
         HStack(spacing: 8) {
             Button(action: model.goUp) {
                 Image(systemName: "chevron.up")
             }
             .disabled(!model.canGoUp)
             .help(L10n.androidGoUp)
+            .accessibilityLabel(L10n.androidGoUp)
 
             Button { model.load() } label: {
                 Image(systemName: "arrow.clockwise")
             }
             .help(L10n.androidRefresh)
+            .accessibilityLabel(L10n.androidRefresh)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 3) {
@@ -335,14 +426,22 @@ private struct AndroidFileBrowser: View {
                     }
                 }
             }
+            .frame(minWidth: compact ? 0 : 160, idealWidth: compact ? 120 : 160)
 
-            Spacer(minLength: 6)
-
-            Text(L10n.shelfItemCount(model.files.count))
+            Text(model.mediaFilter == .all
+                 ? L10n.shelfItemCount(model.files.count)
+                 : "\(model.visibleFiles.count) / \(model.files.count)")
                 .font(.app(.micro))
                 .monospacedDigit()
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .lineLimit(1)
+                .fixedSize()
+
+            if compact {
+                filterPicker.pickerStyle(.menu)
+            } else {
+                filterPicker.pickerStyle(.segmented)
+            }
 
             // Izgara/liste: resim klasörlerinde önizleme olmadan hangi
             // dosyanın ne olduğu anlaşılmıyor.
@@ -355,38 +454,76 @@ private struct AndroidFileBrowser: View {
             .fixedSize()
             .help(L10n.androidLayoutHelp)
 
-            if model.isSelecting {
-                Text(L10n.s("\(model.selectedPaths.count) seçili", "\(model.selectedPaths.count) selected", "Выбрано: \(model.selectedPaths.count)"))
-                    .font(.app(.micro)).monospacedDigit().foregroundStyle(.secondary)
-
-                let allCount = model.files.filter { !$0.isOpenable }.count
-                Button(model.selectedPaths.count == allCount && allCount > 0
-                    ? L10n.s("Seçimi kaldır", "Deselect all", "Снять выбор")
-                    : L10n.s("Tümünü seç", "Select all", "Выбрать все")) {
-                    if model.selectedPaths.count == allCount { model.deselectAll() } else { model.selectAll() }
-                }
-
-                Button(role: .destructive) {
-                    model.pendingBulkDelete = true
-                } label: {
-                    Label(L10n.androidDelete, systemImage: "trash")
-                }
-                .disabled(model.selectedPaths.isEmpty)
-
-                Button(L10n.cancel) { model.isSelecting = false }
-            } else {
+            if !model.isSelecting {
                 Button { model.isSelecting = true } label: {
                     Label(L10n.s("Seç", "Select", "Выбрать"), systemImage: "checkmark.circle")
                 }
+                .fixedSize()
+                .help(L10n.s("Seç", "Select", "Выбрать"))
 
                 Button(action: model.chooseFilesToUpload) {
                     Label(L10n.androidSend, systemImage: "arrow.up.doc")
                 }
+                .buttonStyle(.borderedProminent)
+                .fixedSize()
                 .help(L10n.androidSendHelp)
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(.vertical, 8)
+        .disabled(model.busyMessage != nil)
+    }
+
+    private var filterPicker: some View {
+        Picker(L10n.s("Dosya türü", "File type", "Тип файлов"), selection: $model.mediaFilter) {
+            Text(L10n.s("Tümü", "All", "Все")).tag(AndroidMediaFilter.all)
+            Label(L10n.s("Resimler", "Images", "Фото"), systemImage: "photo")
+                .tag(AndroidMediaFilter.images)
+                .help(L10n.s("Yalnızca resimleri göster", "Show only images", "Только изображения"))
+            Label(L10n.s("Videolar", "Videos", "Видео"), systemImage: "film")
+                .tag(AndroidMediaFilter.videos)
+                .help(L10n.s("Yalnızca videoları göster", "Show only videos", "Только видео"))
+        }
+        .labelsHidden()
+        .fixedSize()
+        .help(L10n.s("Dosya türü", "File type", "Тип файлов"))
+    }
+
+    /// Seçim eylemleri yalnızca seçim modunda, araç çubuğunun altında.
+    private var selectionBar: some View {
+        HStack(spacing: 8) {
+            Text(L10n.s("\(model.selectedPaths.count) seçili", "\(model.selectedPaths.count) selected", "Выбрано: \(model.selectedPaths.count)"))
+                .font(.app(.body, weight: .medium)).monospacedDigit()
+                .lineLimit(1)
+
+            let allCount = model.visibleFiles.filter { !$0.isOpenable }.count
+            Button(model.selectedPaths.count == allCount && allCount > 0
+                ? L10n.s("Seçimi kaldır", "Deselect all", "Снять выбор")
+                : L10n.s("Tümünü seç", "Select all", "Выбрать все")) {
+                if model.selectedPaths.count == allCount { model.deselectAll() } else { model.selectAll() }
+            }
+
+            Spacer(minLength: 8)
+
+            Button(L10n.cancel) { model.isSelecting = false }
+
+            Button(role: .destructive) {
+                model.pendingBulkDelete = true
+            } label: {
+                Label(L10n.androidDelete, systemImage: "trash")
+            }
+            .disabled(model.selectedPaths.isEmpty)
+
+            Button(action: model.downloadSelected) {
+                Label(L10n.s("Mac’e kaydet", "Save to Mac", "Сохранить на Mac"),
+                      systemImage: "arrow.down.to.line")
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(model.selectedFiles.isEmpty)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(Color.appAccent.opacity(0.10))
         .disabled(model.busyMessage != nil)
     }
 
@@ -398,7 +535,7 @@ private struct AndroidFileBrowser: View {
                         columns: [GridItem(.adaptive(minimum: 132), spacing: 10)],
                         spacing: 10
                     ) {
-                        ForEach(model.files) { file in
+                        ForEach(model.visibleFiles) { file in
                             AndroidFileTile(
                                 file: file,
                                 thumbnail: model.thumbnails[file.path],
@@ -408,7 +545,7 @@ private struct AndroidFileBrowser: View {
                                 onOpen: { model.open(file) },
                                 onDownload: { model.download(file) }
                             )
-                            .onDrag { dragProvider(for: file) }
+                            .draggable(containerItemID: file.path)
                             .contextMenu { fileMenu(for: file) }
                             // Önizleme yalnızca kart ekrana girince
                             // çekiliyor: klasördeki her fotoğrafı peşinen
@@ -418,7 +555,7 @@ private struct AndroidFileBrowser: View {
                     }
                 } else {
                     LazyVStack(spacing: 1) {
-                        ForEach(model.files) { file in
+                        ForEach(model.visibleFiles) { file in
                             AndroidFileRow(
                                 file: file,
                                 isSelecting: model.isSelecting,
@@ -427,22 +564,35 @@ private struct AndroidFileBrowser: View {
                                 onOpen: { model.open(file) },
                                 onDownload: { model.download(file) }
                             )
-                            .onDrag { dragProvider(for: file) }
+                            .draggable(containerItemID: file.path)
                             .contextMenu { fileMenu(for: file) }
                         }
                     }
                 }
 
-                if model.files.isEmpty, !model.isLoading, model.errorMessage == nil {
-                    Text(L10n.androidEmptyFolder)
-                        .font(.app(.body))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 40)
+                if model.visibleFiles.isEmpty, !model.isLoading, model.errorMessage == nil {
+                    VStack(spacing: 10) {
+                        Text(model.mediaFilter == .all ? L10n.androidEmptyFolder
+                             : L10n.s("Bu klasörde seçilen türde dosya yok.",
+                                      "No matching files in this folder.", "В этой папке нет файлов выбранного типа."))
+                            .font(.app(.body))
+                            .foregroundStyle(.secondary)
+                        if model.mediaFilter != .all {
+                            Button(L10n.s("Tüm dosyaları göster", "Show all files", "Показать все файлы")) {
+                                model.mediaFilter = .all
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 40)
                 }
             }
             .padding(8)
         }
+        .dragContainer(for: AndroidDraggedFile.self) { (paths: [String]) in
+            model.dragItems(for: paths)
+        }
+        .dragContainerSelection(Array(model.selectedPaths))
     }
 
     private func errorBar(_ text: String) -> some View {
@@ -593,6 +743,13 @@ private struct AndroidFileBrowser: View {
     /// dokunmatik olmayan yolların da bir karşılığı olmalı.
     @ViewBuilder
     private func fileMenu(for file: AndroidFile) -> some View {
+        if model.selectedPaths.contains(file.path), model.selectedFiles.count > 1 {
+            Button(action: model.downloadSelected) {
+                Label(L10n.s("Seçilenleri Mac’e kaydet", "Save selected to Mac", "Сохранить выбранное на Mac"),
+                      systemImage: "arrow.down.to.line")
+            }
+            Divider()
+        }
         if !file.isOpenable {
             Button {
                 model.download(file)
@@ -620,36 +777,6 @@ private struct AndroidFileBrowser: View {
         } label: {
             Label(L10n.androidDelete, systemImage: "trash")
         }
-    }
-
-    /// Dosyayı Finder'a (ya da başka bir uygulamaya) sürüklemek için.
-    ///
-    /// Dosya telefonda duruyor, sürükleme başladığında elde bir kopya yok
-    /// ve indirmeyi beklemek sürüklemeyi dondururdu. Bu yüzden söz
-    /// veriliyor: kullanıcı bıraktığı anda sistem dosyayı istiyor,
-    /// indirme o zaman başlıyor ve biter bitmez kopya teslim ediliyor.
-    private func dragProvider(for file: AndroidFile) -> NSItemProvider {
-        let provider = NSItemProvider()
-        provider.suggestedName = file.name
-        guard !file.isOpenable else { return provider }
-
-        let type = UTType(filenameExtension: (file.name as NSString).pathExtension) ?? .data
-        provider.registerFileRepresentation(
-            forTypeIdentifier: type.identifier, fileOptions: [], visibility: .all
-        ) { completion in
-            _Concurrency.Task { @MainActor in
-                do {
-                    let url = try await model.stageForDrag(file)
-                    // `false`: kopya bizim geçici klasörümüzde kalıyor,
-                    // sistem onu taşımıyor.
-                    completion(url, false, nil)
-                } catch {
-                    completion(nil, false, error)
-                }
-            }
-            return nil
-        }
-        return provider
     }
 
     /// Sürüklenen öğelerin yollarını çözüp yüklemeye veriyor.

@@ -19,14 +19,14 @@ struct SwitcherWindowInfo: Identifiable {
     let frame: CGRect?
     let icon: NSImage?
     var thumbnail: NSImage?
-    /// Pencere şu an Dock'ta simge durumunda. Küçük resmi, küçültülmeden
-    /// önce yakalanıp önbelleğe alınmış görüntüden geliyor.
+    /// Pencere şu an Dock'ta simge durumunda; kartta uygulama ikonu görünür.
     var isMinimized: Bool = false
 
     /// Kartın genişliğini belirleyen en-boy oranı. Pencere kırpılmadan,
     /// tamamı küçültülerek gösterildiği için kart bu orana göre şekilleniyor:
     /// dikey bir pencere dar, geniş bir editör penceresi geniş kart alıyor.
     var aspectRatio: CGFloat {
+        if isMinimized { return 1 }
         if let thumbnail, thumbnail.size.height > 0 {
             return thumbnail.size.width / thumbnail.size.height
         }

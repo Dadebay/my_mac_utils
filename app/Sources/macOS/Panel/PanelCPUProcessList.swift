@@ -10,10 +10,13 @@ import GlassDoKit
 /// listeyle aynı davranış: satırın sağında kapatma, önce onay soruluyor.
 struct PanelCPUProcessList: View {
     let reduceMotion: Bool
+    var allowsQuitting = true
 
     @State private var monitor = CPUProcessMonitor.shared
     @State private var pendingQuit: CPUProcessUsage?
     @State private var message: String?
+    @State private var quittingPID: pid_t?
+    @State private var verificationTask: _Concurrency.Task<Void, Never>?
 
     private var motion: Animation {
         reduceMotion ? .easeOut(duration: 0.14) : .spring(response: 0.32, dampingFraction: 1)
@@ -23,9 +26,9 @@ struct PanelCPUProcessList: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Text(L10n.s("En çok işlemci kullananlar", "Top CPU processes", "Больше всего нагружают ЦП"))
-                    .font(.app(.body, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.app(.bodyLarge, weight: .semibold))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 Spacer(minLength: 4)
                 // Ölçek yazılmak zorunda: hemen yukarıdaki toplam yük
                 // bütün çekirdeklere göre (%100 = bütün çekirdekler dolu),
@@ -37,7 +40,7 @@ struct PanelCPUProcessList: View {
                 if !monitor.processes.isEmpty {
                     Text(L10n.s("%100 = bir çekirdek", "100% = one core", "100% = одно ядро"))
                         .font(.app(.micro, weight: .medium))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
@@ -97,12 +100,14 @@ struct PanelCPUProcessList: View {
                     .font(.app(.caption))
                     .foregroundStyle(.secondary)
             } else {
-                VStack(spacing: 3) {
+                VStack(spacing: 4) {
                     ForEach(monitor.processes) { usage in
                         CPUProcessRow(
                             usage: usage,
                             largest: monitor.processes.first?.percent ?? 1,
                             reduceMotion: reduceMotion,
+                            allowsQuitting: allowsQuitting,
+                            isQuitting: quittingPID == usage.id,
                             onQuitRequested: { pendingQuit = usage }
                         )
                     }
@@ -112,7 +117,12 @@ struct PanelCPUProcessList: View {
         .animation(motion, value: monitor.processes)
         .animation(motion, value: message)
         .onAppear { monitor.start() }
-        .onDisappear { monitor.stop() }
+        .onDisappear {
+            monitor.stop()
+            verificationTask?.cancel()
+            verificationTask = nil
+            quittingPID = nil
+        }
         .alert(
             pendingQuit.map { L10n.quitAppConfirmTitle($0.name) } ?? "",
             isPresented: Binding(
@@ -133,6 +143,12 @@ struct PanelCPUProcessList: View {
     /// soruyor); geri kalanlar `SIGTERM` ile — bellek listesiyle aynı kural.
     private func quit(_ usage: CPUProcessUsage) {
         message = nil
+        let rawName = ProcessSafety.processName(usage.id) ?? usage.name
+        guard ProcessSafety.canTerminate(pid: usage.id, name: rawName) else {
+            message = L10n.processQuitDenied(usage.name)
+            return
+        }
+
         let succeeded: Bool
         if let app = NSRunningApplication(processIdentifier: usage.id), app.activationPolicy == .regular {
             succeeded = app.terminate()
@@ -140,7 +156,30 @@ struct PanelCPUProcessList: View {
             succeeded = kill(usage.id, SIGTERM) == 0
         }
         if succeeded {
-            monitor.remove(usage.id)
+            message = L10n.processQuitRequested(usage.name)
+            quittingPID = usage.id
+            verificationTask?.cancel()
+            verificationTask = _Concurrency.Task { @MainActor in
+                // A successful SIGTERM only means the request was accepted. A
+                // launchd service may keep running briefly or start again.
+                for _ in 0..<30 {
+                    try? await _Concurrency.Task.sleep(for: .milliseconds(500))
+                    guard !_Concurrency.Task.isCancelled else { return }
+                    if !ProcessSafety.isRunning(usage.id) {
+                        monitor.remove(usage.id)
+                        try? await _Concurrency.Task.sleep(for: .seconds(2))
+                        guard !_Concurrency.Task.isCancelled else { return }
+                        message = ProcessSafety.hasAnotherProcess(named: rawName, excluding: usage.id)
+                            ? L10n.processQuitRestarted(usage.name) : nil
+                        quittingPID = nil
+                        verificationTask = nil
+                        return
+                    }
+                }
+                message = L10n.processQuitStillRunning(usage.name)
+                quittingPID = nil
+                verificationTask = nil
+            }
         } else {
             message = L10n.processQuitDenied(usage.name)
         }
@@ -151,6 +190,8 @@ private struct CPUProcessRow: View {
     let usage: CPUProcessUsage
     let largest: Double
     let reduceMotion: Bool
+    let allowsQuitting: Bool
+    let isQuitting: Bool
     let onQuitRequested: () -> Void
 
     @State private var isHovering = false
@@ -169,28 +210,17 @@ private struct CPUProcessRow: View {
     /// Korunan isimler `proc_name` üzerinden tanımlı; görünen ad uygulamanın
     /// yerelleştirilmiş adı olabiliyor.
     private var processName: String {
-        var buffer = [CChar](repeating: 0, count: 256)
-        guard proc_name(usage.id, &buffer, UInt32(buffer.count)) > 0 else { return usage.name }
-        return String(cString: buffer)
+        ProcessSafety.processName(usage.id) ?? usage.name
     }
 
     var body: some View {
         HStack(spacing: 9) {
             icon
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(usage.name)
-                    .font(.app(.bodyLarge, weight: .medium))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                GeometryReader { geo in
-                    Capsule()
-                        .fill(tint)
-                        .frame(width: max(geo.size.width * min(usage.percent / max(largest, 1), 1), 3))
-                }
-                .frame(height: 2.5)
-            }
+            Text(usage.name)
+                .font(.app(.body, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.tail)
 
             Spacer(minLength: 4)
 
@@ -200,26 +230,43 @@ private struct CPUProcessRow: View {
                 .contentTransition(reduceMotion ? .identity : .numericText())
                 .lineLimit(1)
 
-            Button(action: onQuitRequested) {
-                Image(systemName: "xmark.circle")
-                    .font(.app(.bodyLarge, weight: .medium))
-                    .foregroundStyle(
-                        canQuit
-                            ? (isQuitHovering ? Color.red : Color.secondary)
-                            : Color.secondary.opacity(0.35)
-                    )
+            if allowsQuitting {
+                Button(action: onQuitRequested) {
+                    if isQuitting {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "xmark.circle")
+                            .font(.app(.bodyLarge, weight: .medium))
+                            .foregroundStyle(
+                                canQuit
+                                    ? (isQuitHovering ? SystemPalette.danger : Color.secondary)
+                                    : Color.secondary.opacity(0.35)
+                            )
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(!canQuit || isQuitting)
+                .help(L10n.quitAppHelp(usage.name))
+                .accessibilityLabel(L10n.quitAppHelp(usage.name))
+                .onHover { isQuitHovering = $0 && canQuit }
             }
-            .buttonStyle(.plain)
-            .disabled(!canQuit)
-            .help(L10n.quitAppHelp(usage.name))
-            .accessibilityLabel(L10n.quitAppHelp(usage.name))
-            .onHover { isQuitHovering = $0 && canQuit }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background {
-            RoundedRectangle(cornerRadius: Layout.Radius.medium, style: .continuous)
-                .fill(Color.primary.opacity(isHovering ? 0.075 : 0.03))
+            // Dolgu listenin en yoğununa oranı: diğer listelerle aynı okuma.
+            let shape = RoundedRectangle(cornerRadius: Layout.Radius.medium, style: .continuous)
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    shape.fill(Color.primary.opacity(isHovering ? 0.07 : 0.035))
+                    shape
+                        .fill(LinearGradient(
+                            colors: [tint.opacity(0.26), tint.opacity(0.10)],
+                            startPoint: .leading, endPoint: .trailing
+                        ))
+                        .frame(width: geometry.size.width * min(usage.percent / max(largest, 1), 1))
+                }
+            }
         }
         .onHover { isHovering = $0 }
         .accessibilityElement(children: .combine)

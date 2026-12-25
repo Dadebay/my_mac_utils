@@ -5,22 +5,6 @@ import SwiftUI
 /// Kenar çubuğu ile pano aynı ışığı paylaşıyor. İki yüzey kendi paletini
 /// tutsaydı biri ayarlandığında öteki geride kalır, pencerenin iki yarısı
 /// farklı iki uygulamadan gelmiş gibi görünürdü.
-extension Color {
-    /// Uygulamanın tek vurgu rengi: işlemci panosunun moru.
-    ///
-    /// Eskiden vurgu için `Color.appAccent` kullanılıyordu ve projede
-    /// bir `AccentColor` tanımı yoktu; yani anahtarlar, seçiciler,
-    /// kaydırıcılar, seçili karolar ve çubuklar macOS'un sistem vurgusunu,
-    /// çoğu makinede maviyi alıyordu. Pano ise kendi morunu kullanıyordu.
-    /// Aynı pencerede iki vurgu rengi yan yana duruyordu.
-    ///
-    /// `Color.appAccent` kullanıcının Sistem Ayarları'ndaki seçimine
-    /// uyuyor (orada mavi seçiliyse uygulamanın kendi rengi yok sayılır),
-    /// bu yüzden kodda doğrudan bu renk kullanılıyor; sistem denetimleri de
-    /// pencere köklerindeki `.tint` ile ona bağlanıyor.
-    static let appAccent = Color(red: 0.42, green: 0.36, blue: 0.92)
-}
-
 enum ChromePalette {
     /// Zemin: yukarıdan aşağı hafifçe koyulaşan gece moru. Eskiden
     /// laciverte çalıyordu; vurgu mora geçince kenar çubuğu ile içerik

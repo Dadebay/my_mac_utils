@@ -3,11 +3,8 @@ import CryptoKit
 
 /// Pencere küçük resimlerinin diskteki deposu.
 ///
-/// Küçültülmüş bir pencere ekranda çizilmediği için yakalanamıyor; tek
-/// kaynak, küçültülmeden önce alınmış son görüntü. O görüntü yalnızca
-/// bellekte tutulurken uygulama her yeniden başladığında kayboluyordu ve
-/// değiştirici küçültülmüş pencereleri boş bir kartla gösteriyordu
-/// (kullanıcı bildirdi). Disk deposu bu boşluğu kapatıyor.
+/// Açık pencerelerin önizlemelerini sonraki çağrıda hızla göstermek için
+/// saklar. Küçültülmüş pencerelerin kartları bu görüntüleri kullanmaz.
 ///
 /// Görüntüler uygulamanın kendi Application Support klasöründe duruyor —
 /// mağaza sürümünde bu klasör sandbox kabının içinde, başka uygulamalar

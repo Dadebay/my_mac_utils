@@ -52,6 +52,7 @@ if [ -n "$DEV_ID" ]; then
     entitlements=""
     case "$(basename "$item")" in
       GlassDoWidgets.appex) entitlements="Config/GlassDoWidgets.entitlements" ;;
+      GlassDoFinderMenu.appex) entitlements="Config/GlassDoFinderMenu.entitlements" ;;
       GlassDoNetworkAgent*) entitlements="Config/GlassDoNetworkAgent.entitlements" ;;
     esac
 

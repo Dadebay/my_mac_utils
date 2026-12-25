@@ -1,4 +1,5 @@
 import AppKit
+import GlassDoKit
 import SwiftUI
 
 /// Masaüstüne çıkarılmış ölçer pencerelerini yönetir.
@@ -129,8 +130,11 @@ final class DesktopWidgetController {
 
         if let stored = UserDefaults.standard.string(forKey: Self.frameKey(kind)) {
             let rect = NSRectFromString(stored)
-            if rect.width > 0, rect.height > 0, visible.intersects(rect) {
-                return rect
+            if rect.width > 0, rect.height > 0,
+               [rect.origin.x, rect.origin.y, rect.width, rect.height].allSatisfy(\.isFinite) {
+                // Harici ekranda duran widget'ı orada tut; ekran ayrıldıysa ana ekrana getir.
+                let target = NSScreen.screens.first { $0.visibleFrame.intersects(rect) }?.visibleFrame ?? visible
+                return EdgeGeometry.clampedWidgetFrame(rect, visible: target)
             }
         }
 

@@ -17,13 +17,13 @@ struct PanelClipboardView: View {
                 emptyState
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 6) {
+                    LazyVStack(spacing: 4) {
                         ForEach(store.entries) { entry in
                             ClipboardRow(entry: entry, reduceMotion: reduceMotion)
                         }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 12)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 14)
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
@@ -33,10 +33,12 @@ struct PanelClipboardView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text(L10n.clipboardTitle)
-                .font(.app(.bodyLarge, weight: .medium))
-
-            Spacer(minLength: 8)
+            panelHeader(
+                symbol: "doc.on.clipboard",
+                title: L10n.clipboardTitle,
+                subtitle: store.entries.isEmpty ? nil : L10n.shelfItemCount(store.entries.count),
+                tint: .appAccent
+            )
 
             if !store.entries.isEmpty {
                 Button {
@@ -49,24 +51,17 @@ struct PanelClipboardView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 12)
     }
 
     private var emptyState: some View {
-        VStack(spacing: 9) {
-            Image(systemName: "doc.on.clipboard")
-                .font(.app(size: 22, weight: .light))
-                .foregroundStyle(.tertiary)
-
-            Text(L10n.clipboardEmptyHint)
-                .font(.app(.body))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.horizontal, 22)
+        PageEmptyState(
+            symbol: "doc.on.clipboard",
+            title: L10n.s("Pano geçmişi boş", "Nothing copied yet", "История пуста"),
+            message: L10n.clipboardEmptyHint
+        )
     }
 }
 
@@ -96,7 +91,9 @@ private struct ClipboardRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 if entry.kind == .text {
                     Text(lines.prefix(2).joined(separator: "\n"))
-                        .font(.system(size: 11.5, design: style.usesMonospace ? .monospaced : .default))
+                        .font(style.usesMonospace
+                            ? .system(size: 11.5, design: .monospaced)
+                            : .app(size: 11.5))
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                 }
@@ -104,19 +101,19 @@ private struct ClipboardRow: View {
                 HStack(spacing: 6) {
                     Text(style.label)
                         .font(.app(.body, weight: .semibold))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
 
                     if lines.count > 2 {
                         Text(L10n.clipboardMoreLines(lines.count - 2))
                             .font(.app(.micro, weight: .bold))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
                     }
 
                     Spacer(minLength: 4)
 
                     Text(Self.relativeText(for: entry.createdAt))
                         .font(.app(.body, weight: .medium))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 }
             }
         }

@@ -1,7 +1,7 @@
 import SwiftUI
 import GlassDoKit
 
-/// Ayarlar > Uyarılar. İki bildirim, ikisi de eşikli.
+/// Ayarlar > Genel sayfasının Uyarılar bölümü. İki bildirim, ikisi de eşikli.
 ///
 /// `SystemAlertSettings` doğrudan `UserDefaults`'a yazdığı için burada
 /// `@State` yerel bir kopya tutuyor ve her değişiklikte servise haber
@@ -20,10 +20,13 @@ struct AlertsSettingsSection: View {
         // İki uyarı iki kart, yan yana — ikisi de aynı biçimde: anahtar,
         // eşik, açıklama.
         SettingsColumns {
-            SettingsCard(title: L10n.s("Isınma", "Heat", "Нагрев")) {
+            SettingsCard(
+                title: L10n.s("Isınma", "Heat", "Нагрев"),
+                symbol: "thermometer.high",
+                tint: SystemPalette.warning
+            ) {
                 VStack(alignment: .leading, spacing: 4) {
-                    IconToggleRow(
-                        systemName: "thermometer.high",
+                    SettingsToggleRow(
                         label: L10n.s(
                             "Mac ısınınca bildir",
                             "Notify when the Mac heats up",
@@ -43,12 +46,12 @@ struct AlertsSettingsSection: View {
                         )
 
                         Text(L10n.s(
-                            "Bildirim, sıcaklık eşiği üst üste iki ölçüm (yaklaşık bir dakika) boyunca geçtiğinde gelir ve en çok işlemci kullanan uygulamanın adını taşır. Tek seferlik sıçramalar (derleme, dizinleme) bildirim üretmez.",
-                            "The notification arrives when the temperature stays above the threshold for two consecutive samples (about a minute), and names the app using the most CPU. One-off spikes (a build, indexing) produce nothing.",
-                            "Уведомление приходит, когда температура держится выше порога два измерения подряд (около минуты), и называет приложение, потребляющее больше всего процессора. Разовые всплески не уведомляют."
+                            "Sıcaklık yaklaşık bir dakika eşiğin üstünde kalınca gelir ve en çok işlemci kullanan uygulamayı yazar.",
+                            "Arrives when the temperature stays above the threshold for about a minute, and names the app using the most CPU.",
+                            "Приходит, когда температура около минуты держится выше порога, и называет приложение, больше всего нагружающее процессор."
                         ))
                         .font(.app(.body))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 2)
 
@@ -63,10 +66,12 @@ struct AlertsSettingsSection: View {
                 }
             }
         } trailing: {
-            SettingsCard(title: L10n.s("Çöp Kutusu", "Trash", "Корзина")) {
+            SettingsCard(
+                title: L10n.s("Çöp Kutusu", "Trash", "Корзина"),
+                symbol: "trash.fill"
+            ) {
                 VStack(alignment: .leading, spacing: 4) {
-                    IconToggleRow(
-                        systemName: "trash",
+                    SettingsToggleRow(
                         label: L10n.s(
                             "Çöp kutusu şişince bildir",
                             "Notify when the Trash grows large",
@@ -142,12 +147,12 @@ struct AlertsSettingsSection: View {
                         // tıkla yapmak doğru değil. Bildirimdeki düğme de
                         // Finder'da açıyor.
                         Text(L10n.s(
-                            "Bildirim yalnızca haber verir; silme kararı Finder'da sizde kalır. Aynı çöp için yeniden bildirim gelmesi için bir hafta geçmesi ya da boyun yarı yarıya büyümesi gerekir.",
-                            "The notification only informs you; the decision to delete stays with you in Finder. A repeat notification for the same Trash needs a week to pass or its size to grow by half.",
-                            "Уведомление только информирует; решение об удалении остаётся за вами в Finder. Повторное уведомление требует недели или роста размера на половину."
+                            "Yalnızca haber verir, hiçbir şey silmez. Aynı çöp için bir hafta geçince ya da boyu yarı yarıya büyüyünce yeniden gelir.",
+                            "Only informs you, deletes nothing. Repeats for the same Trash after a week, or once it grows by half.",
+                            "Только сообщает и ничего не удаляет. Для той же корзины повторяется через неделю или при росте наполовину."
                         ))
                         .font(.app(.body))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 2)
                     }

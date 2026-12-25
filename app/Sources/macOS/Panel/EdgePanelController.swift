@@ -21,6 +21,9 @@ private extension PanelContent {
         case .processor: .processor
         case .volume: .volume
         case .keyboardClean: .keyboardClean
+        // Wallet'ın henüz bir kullanım sayacı yok.
+        case .wallet: nil
+        case .torrent: nil
         }
     }
 }
@@ -42,6 +45,7 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
 
     private static let topKey = "edgepanel.top"
     private static let edgeKey = "edgepanel.edge"
+    private static let screenKey = "edgepanel.screen"
     private static let modeKey = "edgepanel.mode"
     private static let dockedKey = "edgepanel.isDocked"
     private static let floatingXKey = "edgepanel.floatingX"
@@ -63,6 +67,9 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
     /// kapanmasın — bkz. `EdgePanel`in sürükleme hedefi.
     private var isExternalDragActive = false
     private var dragStartFrame: NSRect?
+    /// Ray baloncuğa dönüşünce SwiftUI tutamağı görünüm ağacından çıkar;
+    /// fare bırakılana kadar hareketi pencere olaylarından takip et.
+    private var railDragMonitor: Any?
     /// Sürükleme başlangıcındaki imleç konumu — EKRAN koordinatlarında.
     /// SwiftUI'ın `DragGesture.translation` değeri pencerenin kendi koordinat
     /// uzayına göre ölçülüyor; her olayda pencereyi hareket ettirdiğimiz için
@@ -81,12 +88,17 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
     /// `endDrag()`'in bırakma kararını (`shouldReattachOnRelease`) verirken
     /// kullandığı son ölçülen hız.
     private var lastOutwardVelocity: CGFloat = 0
+    private(set) var isDragActive = false
+    /// Programatik kenar geçişleri pencere taşıma delegesini tetikler. Bu
+    /// olayları kullanıcı sürüklemesi sanıp eski kenara geri yapıştırma.
+    private var ignoreWindowMovesUntil: Date = .distantPast
 
     private(set) var visualState: PanelVisualState = .rail
     private(set) var isPanelVisible = false
     private(set) var edge: ScreenEdge = .trailing
     private(set) var isDocked = true
     var content: PanelContent = .tasks
+    var horizontalSurfaceHeight: CGFloat = 0
 
     // MARK: - Sıvı bağlantı durumu (yalnızca `!isDocked` iken anlamlı)
 
@@ -112,6 +124,12 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
         NSScreen.screens.first(where: { $0.frame.origin == .zero }) ?? NSScreen.main ?? NSScreen.screens.first
     }
 
+    /// Panelin en son bırakıldığı ekran; çıkarılmışsa birincil ekran.
+    private static var savedScreen: NSScreen? {
+        let name = UserDefaults.standard.string(forKey: screenKey)
+        return NSScreen.screens.first { $0.localizedName == name } ?? primaryScreen
+    }
+
     var mode: PanelMode = .rail {
         didSet {
             guard oldValue != mode else { return }
@@ -133,7 +151,7 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
             resetDetachedLiquidGeometry()
         }
 
-        let visible = Self.primaryScreen?.visibleFrame ?? .zero
+        let visible = Self.savedScreen?.visibleFrame ?? .zero
         // Pencere ilk andan itibaren açık panelin ölçüsünde kuruluyor.
         // Aç/kapat artık pencereyi yeniden boyutlandırmıyor (hareket
         // SwiftUI tarafında), bu yüzden dar ray ölçüsüyle kurulan pencerede
@@ -170,14 +188,24 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
         // bir kısmını dolduruyordu. .width/.height ile pencereyle birlikte
         // büyümesi sağlanıyor.
         hostingView.autoresizingMask = [.width, .height]
-        hostingView.interactiveRange = { [weak self] in
-            guard let self, let panel = self.panel else { return 0...CGFloat.greatestFiniteMagnitude }
+        hostingView.interactiveRect = { [weak self] in
+            guard let self, let panel = self.panel else {
+                return NSRect(x: 0, y: 0, width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            }
             let width = panel.frame.width
-            guard self.visualState != .expanded else { return 0...width }
-
-            // Kapalıyken yalnızca rayın durduğu şerit tıklanabilir.
-            let rail = CGFloat(PanelSettings.railWidth)
-            return self.edge == .trailing ? (width - rail)...width : 0...rail
+            let height = panel.frame.height
+            if self.visualState == .expanded, self.edge.isHorizontal {
+                return self.visiblePanelFrame.offsetBy(dx: -panel.frame.minX, dy: -panel.frame.minY)
+            }
+            guard self.visualState == .rail, self.isDocked,
+                  let screen = panel.screen ?? Self.primaryScreen else {
+                return NSRect(x: 0, y: 0, width: width, height: height)
+            }
+            let rail = EdgeGeometry.railFrame(
+                edge: self.edge, top: self.railTop, height: PanelSettings.railHeight,
+                width: PanelSettings.railWidth, visible: screen.visibleFrame
+            )
+            return rail.offsetBy(dx: -panel.frame.minX, dy: -panel.frame.minY)
         }
         panel.contentView = hostingView
         self.panel = panel
@@ -227,6 +255,16 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
 
     // MARK: - İçerik seçimi (rail ikonları — sadece tıklamayla, hover asla açmaz/kapatmaz)
 
+    /// Bir istek tüketilene kadar saklanır; kapalı panelde metin alanı henüz yoktur.
+    var quickAddRequested = false
+
+    func focusQuickAdd() {
+        content = .tasks
+        setExpanded(true)
+        panel?.makeKey()
+        quickAddRequested = true
+    }
+
     /// Aynı ikona tekrar tıklarsan kapanır (toggle); farklı bir ikona tıklarsan
     /// içerik değişir ve panel açık kalır. Hover bu akışa hiç dahil değil.
     func selectContent(_ newContent: PanelContent) {
@@ -266,9 +304,8 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
     /// bataryaya bakmak için açılan panel, kullanıcı yazmaya başka bir
     /// uygulamaya geçtiğinde ekranı kaplamaya devam etmemeli.
     ///
-    /// Genel (global) izleyici yalnızca **başka** uygulamalara giden
-    /// olayları görüyor; kendi rayımıza/panelimize yapılan tıklamalar hiç
-    /// buraya düşmüyor, dolayısıyla panelin içinde çalışmak onu kapatmıyor.
+    /// Genel izleyici, nonactivating paneldeki tıklamanın mouseUp olayını da
+    /// görebiliyor. Bu yüzden imleç panelin içindeyken daraltmıyoruz.
     /// `NSWorkspace.didActivateApplication` bildirimi bu iş için yeterli
     /// değildi: zaten önplanda olan uygulamanın penceresine tıklamak
     /// uygulama değişimi saymadığı için bildirim hiç gelmiyor.
@@ -279,10 +316,8 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
     /// raya kapatıyordu, bu yüzden bırakma bölgesi hiç görünmüyordu. Bırakma
     /// yerine kalkışa bakmak bu iki durumu ayırıyor: bırakma normal bir
     /// tıklamada da anlık farkedilmeyecek kadar yakın zamanda geliyor, ama
-    /// sürüklenen dosya panelin üstüne bırakılırsa o `mouseUp` **kendi**
-    /// penceremizde oluyor — global izleyici zaten yalnızca başka
-    /// uygulamalara giden olayları gördüğü için o durumda hiç tetiklenmiyor
-    /// ve panel açık kalıyor.
+    /// sürüklenen dosya panelin üstüne bırakılırsa konum denetimi paneli
+    /// açık tutuyor.
     ///
     /// Pinlenmiş modda izleyici hiç kurulmuyor — "her zaman açık kal"
     /// zaten bu davranışın kapatılması demek.
@@ -305,7 +340,9 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
             matching: [.leftMouseUp, .rightMouseUp, .otherMouseUp]
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.setExpanded(false)
+                guard let self else { return }
+                guard !self.visiblePanelFrame.contains(NSEvent.mouseLocation) else { return }
+                self.setExpanded(false)
             }
         }
     }
@@ -405,6 +442,67 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
         panel.setFrame(targetFrame(for: visualState, on: screen), display: true)
     }
 
+    /// Üst/alt panelin gövdesi ikon şeridi kadar genişler. Pencere kapasitesi
+    /// sabit kalır; boş listeler daha kısa bir yüzey çizebilir.
+    var horizontalContentSize: CGSize {
+        guard let screen = panel?.screen ?? Self.primaryScreen else {
+            return CGSize(width: PanelSettings.panelWidth, height: PanelSettings.effectivePanelHeight)
+        }
+        let frame = targetFrame(for: .rail, on: screen)
+        return CGSize(width: frame.width, height: max(frame.height - PanelSettings.railWidth, 0))
+    }
+
+    private var visiblePanelFrame: NSRect {
+        guard let panel else { return .zero }
+        guard isDocked, edge.isHorizontal, visualState == .expanded,
+              horizontalSurfaceHeight > 0 else { return panel.frame }
+        let height = min(horizontalSurfaceHeight, panel.frame.height)
+        return NSRect(
+            x: panel.frame.minX,
+            y: edge == .top ? panel.frame.maxY - height : panel.frame.minY,
+            width: panel.frame.width, height: height
+        )
+    }
+
+    /// Yatay şerit ekran köşesine yaklaşınca açık panel ekrana sığmak için
+    /// kayar; ikonlar yine rayın gerçek ekran konumunda kalmalı.
+    var horizontalRailOffset: CGFloat {
+        guard edge.isHorizontal, let panel, let screen = panel.screen ?? Self.primaryScreen else { return 0 }
+        let rail = EdgeGeometry.railFrame(
+            edge: edge, top: railTop, height: PanelSettings.railHeight,
+            width: PanelSettings.railWidth, visible: screen.visibleFrame
+        )
+        let expanded = EdgeGeometry.expandedFrame(
+            railFrame: rail, edge: edge,
+            panelSize: CGSize(width: PanelSettings.panelWidth, height: PanelSettings.effectivePanelHeight),
+            visible: screen.visibleFrame
+        )
+        return rail.midX - expanded.midX
+    }
+
+    /// Ayarlardaki dört kenar seçimi, sürüklemeden de erişilebilir olmalı.
+    func moveToEdge(_ newEdge: ScreenEdge) {
+        guard let panel, let screen = panel.screen ?? Self.primaryScreen else { return }
+        guard edge != newEdge || !isDocked else { return }
+        let visible = screen.visibleFrame
+        let center = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
+        edge = newEdge
+        isDocked = true
+        attachment = .attached(edge: newEdge)
+        liquidPinch = nil
+        visualState = mode == .pinned ? .expanded : .rail
+        let position = (newEdge.isHorizontal ? center.x : center.y) - PanelSettings.railHeight / 2
+        let rail = EdgeGeometry.railFrame(
+            edge: newEdge, top: position, height: PanelSettings.railHeight,
+            width: PanelSettings.railWidth, visible: visible
+        )
+        railTop = newEdge.isHorizontal ? rail.minX : rail.minY
+        ignoreWindowMovesUntil = Date().addingTimeInterval(0.4)
+        panel.setFrame(targetFrame(for: visualState, on: screen), display: true)
+        syncOutsideClickMonitor()
+        persist()
+    }
+
     private func setVisualState(_ newState: PanelVisualState) {
         guard let panel, let screen = panel.screen ?? Self.primaryScreen else { return }
         guard newState != visualState else { return }
@@ -437,7 +535,9 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
             // animasyonu zaten iptal ediyor.
             let offBy = max(
                 abs(panel.frame.minX - railTarget.minX),
-                abs(panel.frame.maxX - railTarget.maxX)
+                abs(panel.frame.maxX - railTarget.maxX),
+                abs(panel.frame.minY - railTarget.minY),
+                abs(panel.frame.maxY - railTarget.maxY)
             )
             if offBy > 4 {
                 panel.setFrame(railTarget, display: false)
@@ -602,11 +702,31 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
 
     func beginDrag() {
         guard visualState != .expanded else { return }
+        guard let panel, let screen = panel.screen ?? Self.primaryScreen else { return }
         dragStartMouse = NSEvent.mouseLocation
+        isDragActive = true
         lastDistanceSample = nil
+        lastOutwardVelocity = 0
         if isDocked {
-            dragStartFrame = panel?.frame
+            dragStartFrame = EdgeGeometry.railFrame(
+                edge: edge, top: railTop, height: PanelSettings.railHeight,
+                width: PanelSettings.railWidth, visible: screen.visibleFrame
+            )
             dragStartBubbleCenter = nil
+            if railDragMonitor == nil {
+                railDragMonitor = NSEvent.addLocalMonitorForEvents(
+                    matching: [.leftMouseDragged, .leftMouseUp]
+                ) { [weak self] event in
+                    MainActor.assumeIsolated {
+                        switch event.type {
+                        case .leftMouseDragged: self?.updateDrag()
+                        case .leftMouseUp: self?.endDrag()
+                        default: break
+                        }
+                    }
+                    return event
+                }
+            }
         } else {
             // Baloncuk kopmuşsa (veya kopma/birleşme animasyonu hâlâ
             // sürüyorken tekrar tutulduysa) referans artık panel çerçevesi
@@ -623,8 +743,12 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
 
     func updateDrag() {
         guard let panel, let startMouse = dragStartMouse else { return }
-        let visible = (panel.screen ?? Self.primaryScreen)?.visibleFrame ?? .zero
         let mouse = NSEvent.mouseLocation
+        // Sürükleme imlecin olduğu ekranı izler; `panel.screen` kullanılırsa
+        // baloncuk ilk ekranın sınırına kelepçelenip ikinciye geçemez.
+        let mouseScreen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }
+        let visible = (mouseScreen ?? panel.screen ?? Self.primaryScreen)?.visibleFrame ?? .zero
+        let changedScreen = mouseScreen != nil && mouseScreen != panel.screen
         let now = Date()
 
         if isDocked, let start = dragStartFrame {
@@ -632,9 +756,9 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
                 x: start.origin.x + (mouse.x - startMouse.x),
                 y: start.origin.y + (mouse.y - startMouse.y)
             )
-            let distanceFromEdge = min(origin.x - visible.minX, visible.maxX - origin.x)
+            let distanceFromEdge = EdgeGeometry.dockedGap(of: NSRect(origin: origin, size: start.size), edge: edge, visible: visible)
 
-            guard distanceFromEdge > MetaballZones.bondedDistance else {
+            guard changedScreen || distanceFromEdge > MetaballZones.bondedDistance else {
                 updateDockedReposition(origin: origin, visible: visible, panel: panel)
                 return
             }
@@ -644,7 +768,10 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
             // daireye biçim geçişi bu görevin kapsamındaki metaball
             // probleminden ayrı, çok daha büyük bir problem. Bu kareden
             // sonra sürükleme aşağıdaki serbest baloncuk yoluna devrediyor.
-            let bubbleCenter = NSPoint(x: origin.x + Self.bubbleSize / 2, y: origin.y + Self.bubbleSize / 2)
+            // Tutamak rayın EN ÜSTÜNDE; rayın alt köşesinden baloncuk
+            // merkezi üretmek onu imleçten neredeyse ray yüksekliği kadar
+            // aşağıda gösteriyordu. Kopma anında merkez doğrudan imleçtir.
+            let bubbleCenter = mouse
             isDocked = false
             dragStartFrame = nil
             dragStartBubbleCenter = bubbleCenter
@@ -661,20 +788,27 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
         updateFloatingBubble(rawCenter: bubbleCenter, visible: visible, panel: panel, now: now)
     }
 
-    /// `isDocked` iken yalnızca kenar boyunca yeniden konumlanma (dikey
-    /// sürükleme, kenar değişimi) — sıvı bağlantı sistemine hiç girmiyor.
+    /// Yapışık ray kendi kenarı boyunca hareket eder; içeri çekilince
+    /// serbest baloncuk akışına geçer.
     private func updateDockedReposition(origin: NSPoint, visible: NSRect, panel: EdgePanel) {
-        let clampedTop = EdgeGeometry.clampedTop(origin.y, height: PanelSettings.railHeight, visible: visible)
-        let liveEdge = EdgeGeometry.nearestEdge(point: NSPoint(x: origin.x, y: origin.y), visible: visible)
-        let edgeChanged = liveEdge != edge
-        edge = liveEdge
-        railTop = clampedTop
-        let railFrame = EdgeGeometry.railFrame(edge: liveEdge, top: clampedTop, height: PanelSettings.railHeight, width: PanelSettings.railWidth, visible: visible)
+        let position = edge.isHorizontal ? origin.x : origin.y
+        let railFrame = EdgeGeometry.railFrame(
+            edge: edge, top: position, height: PanelSettings.railHeight,
+            width: PanelSettings.railWidth, visible: visible
+        )
+        railTop = edge.isHorizontal ? railFrame.minX : railFrame.minY
+        // Kapalı rayın penceresi de açık panel boyunda. Sürükleme sırasında
+        // pencereyi ray genişliğine indirmek fare yakalamayı kesiyor.
+        let windowFrame = EdgeGeometry.expandedFrame(
+            railFrame: railFrame, edge: edge,
+            panelSize: CGSize(width: PanelSettings.panelWidth, height: PanelSettings.effectivePanelHeight),
+            visible: visible
+        )
 
-        if edgeChanged || panel.frame.size != railFrame.size {
-            panel.setFrame(railFrame, display: false)
+        if panel.frame.size != windowFrame.size {
+            panel.setFrame(windowFrame, display: false)
         } else {
-            panel.setFrameOrigin(railFrame.origin)
+            panel.setFrameOrigin(windowFrame.origin)
         }
     }
 
@@ -690,26 +824,32 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
         )
         floatingOrigin = NSPoint(x: bubbleCenter.x - half, y: bubbleCenter.y - half)
 
-        let nearestEdge = EdgeGeometry.nearestEdge(point: bubbleCenter, visible: visible)
+        let nearestEdge = EdgeGeometry.nearestEdge(point: bubbleCenter, visible: visible, preferred: edge)
         edge = nearestEdge
-        let centerDistanceFromEdge = nearestEdge == .trailing
-            ? visible.maxX - bubbleCenter.x
-            : bubbleCenter.x - visible.minX
+        let centerDistanceFromEdge = EdgeGeometry.distanceToEdge(point: bubbleCenter, edge: nearestEdge, visible: visible)
         // Metaball eşikleri merkez mesafesi için değil, dairenin kenarıyla
         // ekran arasındaki gerçek boşluk için tanımlı. Merkez mesafesini
         // kullanmak, flush duran 56 pt baloncuğu daha ilk karede 28 pt
         // gerilmiş sayıyordu.
         let gapFromEdge = max(centerDistanceFromEdge - half, 0)
 
-        var velocity: CGFloat = 0
+        var velocity = lastOutwardVelocity
         if let last = lastDistanceSample {
             let dt = now.timeIntervalSince(last.at)
-            if dt > 0.0008 { velocity = (gapFromEdge - last.distance) / CGFloat(dt) }
+            if dt > 0.008 {
+                let measured = (gapFromEdge - last.distance) / CGFloat(dt)
+                velocity = lastOutwardVelocity * 0.65 + measured * 0.35
+                lastDistanceSample = (gapFromEdge, now)
+            }
+        } else {
+            lastDistanceSample = (gapFromEdge, now)
         }
-        lastDistanceSample = (gapFromEdge, now)
         lastOutwardVelocity = velocity
 
-        let threshold = MetaballZones.effectiveDetachDistance(outwardVelocity: velocity)
+        // Hız eşiği her fare örneğinde açılıp kapanırsa boyun bir kare
+        // görünüp sonraki kare kayboluyor. Canlı çizim yalnızca mesafeye
+        // bağlı; hız yalnız bırakma kararında kullanılıyor.
+        let threshold = MetaballZones.detachDistance
         guard gapFromEdge < threshold + Self.canvasMargin else {
             // Tamamen serbest: sıvı tuvaline gerek yok — gereksiz katman
             // taşımanın karşılığı yok, panel yalnızca baloncuk büyüklüğünde.
@@ -724,8 +864,8 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
         let local = liquidLocalPoints(bubbleCenter: bubbleCenter, edge: nearestEdge, canvas: canvas)
         liquidAnchorCenter = local.anchor
         liquidBubbleCenter = local.bubble
-        attachment = MetaballZones.classifyDetaching(distance: gapFromEdge, edge: nearestEdge, outwardVelocity: velocity)
-        liquidPinch = MetaballZones.progress(distance: gapFromEdge, outwardVelocity: velocity)
+        attachment = MetaballZones.classifyDetaching(distance: gapFromEdge, edge: nearestEdge, outwardVelocity: 0)
+        liquidPinch = MetaballZones.progress(distance: gapFromEdge, outwardVelocity: 0)
     }
 
     /// Geniş sıvı tuvalinden 56×56 serbest panele dönerken SwiftUI yerel
@@ -762,6 +902,13 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
         case .leading:
             let maxX = max(bubbleCenter.x + half + Self.canvasMargin, visible.minX)
             return NSRect(x: visible.minX, y: minY, width: maxX - visible.minX, height: maxY - minY)
+        case .top, .bottom:
+            let minX = max(bubbleCenter.x - half - Self.canvasMargin, visible.minX)
+            let maxX = min(bubbleCenter.x + half + Self.canvasMargin, visible.maxX)
+            if edge == .top {
+                return NSRect(x: minX, y: minY, width: maxX - minX, height: visible.maxY - minY)
+            }
+            return NSRect(x: minX, y: visible.minY, width: maxX - minX, height: maxY - visible.minY)
         }
     }
 
@@ -772,12 +919,24 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
         bubbleCenter: NSPoint, edge: ScreenEdge, canvas: NSRect
     ) -> (anchor: CGPoint, bubble: CGPoint) {
         let bubbleLocal = CGPoint(x: bubbleCenter.x - canvas.minX, y: canvas.maxY - bubbleCenter.y)
-        let anchorX: CGFloat = edge == .trailing ? canvas.width : 0
-        return (CGPoint(x: anchorX, y: bubbleLocal.y), bubbleLocal)
+        let anchor: CGPoint
+        switch edge {
+        case .leading: anchor = CGPoint(x: 0, y: bubbleLocal.y)
+        case .trailing: anchor = CGPoint(x: canvas.width, y: bubbleLocal.y)
+        case .top: anchor = CGPoint(x: bubbleLocal.x, y: 0)
+        case .bottom: anchor = CGPoint(x: bubbleLocal.x, y: canvas.height)
+        }
+        return (anchor, bubbleLocal)
     }
 
     func endDrag() {
         guard dragStartMouse != nil else { return }
+        if let railDragMonitor { NSEvent.removeMonitor(railDragMonitor) }
+        railDragMonitor = nil
+        isDragActive = false
+        if let lastDistanceSample, Date().timeIntervalSince(lastDistanceSample.at) > 0.12 {
+            lastOutwardVelocity = 0
+        }
         dragStartMouse = nil
         dragStartFrame = nil
         dragStartBubbleCenter = nil
@@ -801,8 +960,8 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
         let visible = screen.visibleFrame
         let half = Self.bubbleSize / 2
         let bubbleCenter = NSPoint(x: floatingOrigin.x + half, y: floatingOrigin.y + half)
-        let nearestEdge = EdgeGeometry.nearestEdge(point: bubbleCenter, visible: visible)
-        let centerDistance = nearestEdge == .trailing ? visible.maxX - bubbleCenter.x : bubbleCenter.x - visible.minX
+        let nearestEdge = EdgeGeometry.nearestEdge(point: bubbleCenter, visible: visible, preferred: edge)
+        let centerDistance = EdgeGeometry.distanceToEdge(point: bubbleCenter, edge: nearestEdge, visible: visible)
         let distance = max(centerDistance - half, 0)
 
         guard MetaballZones.shouldReattachOnRelease(distance: distance, outwardVelocity: lastOutwardVelocity) else {
@@ -815,13 +974,14 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
         edge = nearestEdge
         attachment = .reattaching(edge: nearestEdge)
         isDocked = true
-        railTop = EdgeGeometry.clampedTop(
-            bubbleCenter.y - PanelSettings.railHeight / 2, height: PanelSettings.railHeight, visible: visible
-        )
+        let position = nearestEdge.isHorizontal
+            ? bubbleCenter.x - PanelSettings.railHeight / 2
+            : bubbleCenter.y - PanelSettings.railHeight / 2
         let railFrame = EdgeGeometry.railFrame(
-            edge: nearestEdge, top: railTop, height: PanelSettings.railHeight,
+            edge: nearestEdge, top: position, height: PanelSettings.railHeight,
             width: PanelSettings.railWidth, visible: visible
         )
+        railTop = nearestEdge.isHorizontal ? railFrame.minX : railFrame.minY
         popAnimate(panel, to: railFrame)
         attachment = .attached(edge: nearestEdge)
         liquidPinch = nil
@@ -831,13 +991,14 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
     /// animasyon. Reduce Motion açıkken taşmasız, anlık — `setVisualState`
     /// ile aynı kural.
     private func popAnimate(_ panel: EdgePanel, to frame: NSRect) {
+        ignoreWindowMovesUntil = Date().addingTimeInterval(0.35)
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             panel.setFrame(frame, display: true)
             return
         }
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.26
-            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.34, 1.56, 0.64, 1)
+            ctx.duration = 0.22
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.7, 0.25, 1)
             panel.animator().setFrame(frame, display: true)
         }
     }
@@ -857,15 +1018,32 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
     // MARK: - Kenar / pozisyon kalıcılığı (sistem kaynaklı taşımalar için yedek)
 
     func windowDidMove(_ notification: Notification) {
-        guard let panel, isDocked, visualState != .expanded, dragStartFrame == nil else { return }
+        guard let panel, isDocked, visualState != .expanded,
+              dragStartFrame == nil, Date() >= ignoreWindowMovesUntil else { return }
         let visible = (panel.screen ?? Self.primaryScreen)?.visibleFrame ?? .zero
 
         let center = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
-        edge = EdgeGeometry.nearestEdge(point: center, visible: visible)
-        railTop = EdgeGeometry.clampedTop(panel.frame.origin.y, height: panel.frame.height, visible: visible)
-        persist()
+        edge = EdgeGeometry.nearestEdge(point: center, visible: visible, preferred: edge)
+        // Ray kapalıyken pencere de açık panel genişliğinde kalabilir.
+        // Bu durumda ray pencerenin üstünde; dar pencere ise rayın kendisi.
+        let isCompactFrame = edge.isHorizontal
+            ? panel.frame.height <= PanelSettings.railWidth + 4
+            : panel.frame.width <= PanelSettings.railWidth + 4
+        let rawPosition = edge.isHorizontal
+            ? panel.frame.midX - PanelSettings.railHeight / 2
+            : (isCompactFrame ? panel.frame.minY : panel.frame.maxY - PanelSettings.railHeight)
 
-        let snapped = EdgeGeometry.railFrame(edge: edge, top: railTop, height: panel.frame.height, width: PanelSettings.railWidth, visible: visible)
+        let railFrame = EdgeGeometry.railFrame(
+            edge: edge, top: rawPosition, height: PanelSettings.railHeight,
+            width: PanelSettings.railWidth, visible: visible
+        )
+        railTop = edge.isHorizontal ? railFrame.minX : railFrame.minY
+        persist()
+        let snapped = isCompactFrame ? railFrame : EdgeGeometry.expandedFrame(
+            railFrame: railFrame, edge: edge,
+            panelSize: CGSize(width: PanelSettings.panelWidth, height: PanelSettings.effectivePanelHeight),
+            visible: visible
+        )
         panel.setFrame(snapped, display: true)
 
         if mode == .sliver { scheduleSliverHide() }
@@ -875,18 +1053,22 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
 
     private func restoredTop() -> CGFloat {
         let raw = UserDefaults.standard.double(forKey: Self.topKey)
-        guard raw != 0, let visible = Self.primaryScreen?.visibleFrame else {
-            let visible = Self.primaryScreen?.visibleFrame ?? .zero
-            return EdgeGeometry.clampedTop(visible.maxY - PanelSettings.railHeight - 24, height: PanelSettings.railHeight, visible: visible)
-        }
-        return EdgeGeometry.clampedTop(raw, height: PanelSettings.railHeight, visible: visible)
+        let visible = Self.savedScreen?.visibleFrame ?? .zero
+        let fallback = edge.isHorizontal
+            ? visible.midX - PanelSettings.railHeight / 2
+            : visible.maxY - PanelSettings.railHeight - 24
+        let rail = EdgeGeometry.railFrame(
+            edge: edge, top: raw != 0 ? raw : fallback,
+            height: PanelSettings.railHeight, width: PanelSettings.railWidth, visible: visible
+        )
+        return edge.isHorizontal ? rail.minX : rail.minY
     }
 
     private func restoredFloatingOrigin() -> NSPoint {
         let x = UserDefaults.standard.double(forKey: Self.floatingXKey)
         let y = UserDefaults.standard.double(forKey: Self.floatingYKey)
-        guard x != 0 || y != 0, let visible = Self.primaryScreen?.visibleFrame else {
-            let visible = Self.primaryScreen?.visibleFrame ?? .zero
+        guard x != 0 || y != 0, let visible = Self.savedScreen?.visibleFrame else {
+            let visible = Self.savedScreen?.visibleFrame ?? .zero
             return NSPoint(x: visible.midX - Self.bubbleSize / 2, y: visible.midY - Self.bubbleSize / 2)
         }
         return NSPoint(
@@ -896,6 +1078,9 @@ final class EdgePanelController: NSObject, NSWindowDelegate {
     }
 
     private func persist() {
+        if let name = panel?.screen?.localizedName {
+            UserDefaults.standard.set(name, forKey: Self.screenKey)
+        }
         UserDefaults.standard.set(isDocked, forKey: Self.dockedKey)
         if isDocked {
             UserDefaults.standard.set(railTop, forKey: Self.topKey)

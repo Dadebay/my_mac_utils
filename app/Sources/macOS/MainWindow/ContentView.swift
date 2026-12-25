@@ -10,6 +10,7 @@ struct ContentView: View {
     // sütun tamamen gizlenir, ikon rayına küçülmez.
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @AppStorage(AppTheme.storageKey) private var themeRaw = AppTheme.system.rawValue
+    @Environment(\.colorScheme) private var colorScheme
     /// Açık sayfanın üst şeritte gösterilen ikinci satırı; sayfanın
     /// kendisinden geliyor (bkz. `pageSubtitle(_:)`).
     @State private var pageSubtitle: String?
@@ -21,7 +22,7 @@ struct ContentView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView(selection: $selection)
-                .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 260)
+                .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 280)
                 // Kenar çubuğu gizlenmiyor: pencerede zaten iki sütun var
                 // ve gizleme düğmesi başlığın yanında sürekli duran,
                 // neredeyse hiç kullanılmayan bir kontroldü.
@@ -30,7 +31,7 @@ struct ContentView: View {
             Group {
                 switch selection {
                 case .list(let smartList):
-                    TaskListView(selection: smartList)
+                    TasksPageView(initialSelection: smartList)
                 case .systemDashboard:
                     SystemDashboardView()
                 case .systemMonitor:
@@ -56,8 +57,16 @@ struct ContentView: View {
                     PanelShelfView(isCompact: false)
                 case .androidDevice:
                     AndroidTransferView()
+                case .torrent:
+                    TorrentView()
+                case .remoteConnections:
+                    RemoteConnectionsView()
+                case .gmail:
+                    GmailView()
                 case .imageConverter:
                     ImageConverterView()
+                case .wallet:
+                    WalletView()
                 case .focusHistory:
                     ScrollView {
                         FocusHistoryView()
@@ -67,9 +76,13 @@ struct ContentView: View {
                 case .settings(let category):
                     SettingsDetailView(category: category, switcherController: switcherController)
                 case nil:
-                    ContentUnavailableView(L10n.selectAList, systemImage: "sidebar.left")
+                    PageEmptyState(symbol: "sidebar.left", title: L10n.selectAList)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Yazı tipi belirtilmemiş metinler sisteme değil Gilroy'a düşsün.
+            .font(.app(.headline))
+            .background(AppShellPalette.content(colorScheme))
             // Sayfa değişimi yalnızca sönümlenmeyle: kaydırma ya da ölçek
             // kenar çubuğunun yanında dikkat çalardı, üstelik canlı veriyle
             // güncellenen grafiklerin kendi hareketiyle çakışırdı. Süre
@@ -86,20 +99,24 @@ struct ContentView: View {
             // kendi kimliği geçiyor.
             .toolbar(removing: .title)
             .toolbar {
-                ToolbarItem(placement: .navigation) {
-                    if let entry = selection?.entry {
+                // Sayfa başlığı içerikte zaten görünüyor. Kenar çubuğu
+                // gizlendiğinde yön bulmak için üst şeritte de göster.
+                // Koşul öğenin dışında: boş bir öğe bile şeridi geri getirir.
+                if columnVisibility == .detailOnly, let entry = selection?.entry {
+                    ToolbarItem(placement: .navigation) {
                         PageToolbarBadge(entry: entry, subtitle: pageSubtitle)
                     }
+                    // Rozet bir düğme değil, "neredeyim" yazısı: araç çubuğunun
+                    // ortak cam zemini onu tıklanabilir bir denetim gibi
+                    // gösteriyordu.
+                    .sharedBackgroundVisibility(.hidden)
                 }
-                // Rozet bir düğme değil, "neredeyim" yazısı: araç çubuğunun
-                // ortak cam zemini onu tıklanabilir bir denetim gibi
-                // gösteriyordu.
-                .sharedBackgroundVisibility(.hidden)
-
-                // Sayfanın kendi eylemleri rozetin dibine yapışmasın:
-                // solda neredeyim, sağda ne yapabilirim.
-                ToolbarSpacer(.flexible, placement: .navigation)
             }
+            // Şeritte hiçbir şey kalmadığı için her sayfanın üstünde boş bir
+            // bant duruyordu: sayfalar pencerenin tepesinden başlıyor. Kenar
+            // çubuğu gizliyken şerit kalıyor, yoksa pencere düğmeleri
+            // sayfanın üstüne binerdi.
+            .ignoresSafeArea(.container, edges: columnVisibility == .detailOnly ? [] : .top)
         }
         .navigationSplitViewStyle(.balanced)
         .preferredColorScheme((AppTheme(rawValue: themeRaw) ?? .system).colorScheme)

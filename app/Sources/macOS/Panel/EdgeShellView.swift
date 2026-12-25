@@ -4,6 +4,7 @@ import SwiftUI
 struct EdgeShellView: View {
   @Environment(EdgePanelController.self) private var controller
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @Namespace private var glassNS
   // Varsayılan burada elle 22 yazılıydı; `PanelSettings` ise 12 diyor ve
   // ilk açılışta anahtara onu yazıyor. Ayarlardaki ray önizlemesi
@@ -54,6 +55,22 @@ struct EdgeShellView: View {
   var body: some View {
     Group {
       if controller.isDocked {
+        if controller.edge.isHorizontal {
+          ZStack(alignment: controller.edge == .top ? .top : .bottom) {
+            if controller.visualState == .expanded {
+              horizontalPanelSurface.transition(.opacity)
+            } else {
+              horizontalRailSurface
+            }
+
+            horizontalRail
+          }
+          .animation(panelFadeAnimation, value: controller.visualState)
+          .frame(
+            maxWidth: .infinity, maxHeight: .infinity,
+            alignment: controller.edge == .top ? .top : .bottom
+          )
+        } else {
         // Ray cam kabın DIŞINDA: cam yüzey pencereyle birlikte büyürken
         // kabın içindeki her şey o büyümeye katılıyor ve ikon şeridi
         // sıfırdan açılıyormuş gibi görünüyordu. Cam yalnızca panel
@@ -75,6 +92,7 @@ struct EdgeShellView: View {
         }
         .animation(panelFadeAnimation, value: controller.visualState)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: shellAlignment)
+        }
       } else {
         LiquidBubbleView()
       }
@@ -87,6 +105,7 @@ struct EdgeShellView: View {
     // Panel her zaman koyu — arka plan sabit siyah olduğu için tema
     // ayarından bağımsız, metin/ikon kontrastı hep doğru olsun.
     .preferredColorScheme(.dark)
+    .font(.app(.body))
   }
 
   /// Gövdenin belirip kaybolma süresi. Açılış biraz daha uzun: boş bir
@@ -132,6 +151,67 @@ struct EdgeShellView: View {
       .frame(maxHeight: .infinity, alignment: .top)
       .adaptiveGlassShell(edge: controller.edge, cornerRadius: CGFloat(cornerRadius))
       .padding(controller.edge == .trailing ? .trailing : .leading, CGFloat(railWidth))
+  }
+
+  private var horizontalRailSurface: some View {
+    Color.clear
+      .frame(width: PanelSettings.railHeight, height: CGFloat(railWidth))
+      .background(horizontalMaterial)
+      .offset(x: controller.visualState == .sliver ? 0 : controller.horizontalRailOffset)
+  }
+
+  /// Ray ve içerik aynı kabuğu paylaşır; iki cam yüzeyin birleştiği yerde
+  /// oluşan dar gövde/geniş başlık silueti ve saydamlık farkı kaybolur.
+  private var horizontalPanelSurface: some View {
+    VStack(spacing: 0) {
+      if controller.edge == .top { horizontalToolbarSpace }
+      panelContentHost
+      if controller.edge == .bottom { horizontalToolbarSpace }
+    }
+    .frame(width: controller.horizontalContentSize.width)
+    .background(horizontalMaterial)
+    .clipShape(horizontalShape)
+    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+      controller.horizontalSurfaceHeight = height
+    }
+  }
+
+  private var horizontalToolbarSpace: some View {
+    Color.white.opacity(0.025)
+      .frame(height: CGFloat(railWidth))
+      .overlay(alignment: controller.edge == .top ? .bottom : .top) {
+        Rectangle().fill(Color.white.opacity(0.07)).frame(height: 0.5)
+          .padding(.horizontal, 12)
+      }
+  }
+
+  private var horizontalShape: UnevenRoundedRectangle {
+    let radius = max(CGFloat(cornerRadius), 16)
+    return UnevenRoundedRectangle(
+      topLeadingRadius: controller.edge == .top ? 6 : radius,
+      bottomLeadingRadius: controller.edge == .top ? radius : 6,
+      bottomTrailingRadius: controller.edge == .top ? radius : 6,
+      topTrailingRadius: controller.edge == .top ? 6 : radius
+    )
+  }
+
+  private var horizontalMaterial: some View {
+    horizontalShape
+      .fill(Color(red: 0.075, green: 0.08, blue: 0.10).opacity(reduceTransparency ? 1 : 0.9))
+      .background(.regularMaterial, in: horizontalShape)
+      .overlay {
+        horizontalShape.strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
+      }
+  }
+
+  private var horizontalRail: some View {
+    EdgeRailView()
+      .id("edge-rail-horizontal")
+      .frame(width: PanelSettings.railHeight, height: CGFloat(railWidth))
+      .offset(x: controller.visualState == .sliver ? 0 : controller.horizontalRailOffset)
+      .zIndex(2)
+      .animation(nil, value: controller.visualState)
+      .compositingGroup()
   }
 
   private var shellAlignment: Alignment {
@@ -189,6 +269,7 @@ struct EdgeShellView: View {
       PanelMemoryView()
     case .clipboard:
       PanelClipboardView()
+        .edgePanelContentFrame()
     case .network:
       PanelSystemStatView(metric: .network)
     case .battery:
@@ -203,22 +284,18 @@ struct EdgeShellView: View {
           .padding(.horizontal, 16)
           .padding(.vertical, 14)
       }
-      .frame(
-        width: PanelSettings.panelWidth,
-        height: PanelSettings.effectivePanelHeight,
-        alignment: .top
-      )
+      .edgePanelContentFrame()
+    case .wallet:
+      WalletPanelView()
+    case .torrent:
+      PanelTorrentView()
     case .volume:
       ScrollView {
         PanelVolumeMixerView()
           .padding(.horizontal, 16)
           .padding(.vertical, 14)
       }
-      .frame(
-        width: PanelSettings.panelWidth,
-        height: PanelSettings.effectivePanelHeight,
-        alignment: .top
-      )
+      .edgePanelContentFrame()
     }
   }
 
@@ -235,9 +312,35 @@ struct EdgeShellView: View {
     // Genişlik sabit: pencere hep açık boyutunda durduğu için `infinity`
     // kapalı hâlde bile bütün alanı kaplardı. Sabit genişlik ayrıca
     // açılırken metinlerin yeniden satırlanmasını da önlüyor.
-    .frame(width: PanelSettings.panelWidth, alignment: .topLeading)
-    .frame(maxHeight: .infinity, alignment: .topLeading)
+    .frame(width: controller.edge.isHorizontal ? controller.horizontalContentSize.width : PanelSettings.panelWidth, alignment: .topLeading)
+    .frame(maxHeight: controller.edge.isHorizontal ? nil : .infinity, alignment: .topLeading)
+    .environment(\.horizontalPanelSize, controller.edge.isHorizontal ? controller.horizontalContentSize : nil)
     .clipped()
     .animation(contentSwapAnimation, value: controller.content)
+  }
+}
+
+extension EnvironmentValues {
+  @Entry var horizontalPanelSize: CGSize? = nil
+}
+
+/// İçerikler kenar panelinin yönüne göre aynı ölçü kaynağını kullanır.
+private struct EdgePanelContentFrame: ViewModifier {
+  @Environment(\.horizontalPanelSize) private var horizontalSize
+  var compactHeight: CGFloat?
+
+  func body(content: Content) -> some View {
+    content.frame(
+      width: horizontalSize?.width ?? PanelSettings.panelWidth,
+      height: horizontalSize.map { min(compactHeight ?? $0.height, $0.height) }
+        ?? PanelSettings.effectivePanelHeight,
+      alignment: .top
+    )
+  }
+}
+
+extension View {
+  func edgePanelContentFrame(compactHeight: CGFloat? = nil) -> some View {
+    modifier(EdgePanelContentFrame(compactHeight: compactHeight))
   }
 }

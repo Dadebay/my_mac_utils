@@ -53,6 +53,16 @@ private struct AdaptiveGlassShell: ViewModifier {
                 topLeadingRadius: 0, bottomLeadingRadius: 0,
                 bottomTrailingRadius: cornerRadius, topTrailingRadius: cornerRadius
             )
+        case .top:
+            UnevenRoundedRectangle(
+                topLeadingRadius: 0, bottomLeadingRadius: cornerRadius,
+                bottomTrailingRadius: cornerRadius, topTrailingRadius: 0
+            )
+        case .bottom:
+            UnevenRoundedRectangle(
+                topLeadingRadius: cornerRadius, bottomLeadingRadius: 0,
+                bottomTrailingRadius: 0, topTrailingRadius: cornerRadius
+            )
         }
     }
 }

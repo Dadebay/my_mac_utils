@@ -18,8 +18,22 @@ struct SettingsDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: SettingsMetrics.sectionSpacing) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(category.title)
+                        .font(.app(size: 24, weight: .semibold))
+                    Text(category.subtitle)
+                        .font(.app(.bodyLarge))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.bottom, 4)
+
                 switch category {
-                case .general: GeneralSettingsSection()
+                case .general:
+                    GeneralSettingsSection()
+                    SettingsGroupTitle(title: SettingsCategory.alertsTitle)
+                    AlertsSettingsSection()
+                    SettingsGroupTitle(title: L10n.windowSwitcherSection)
+                    WindowSwitcherSettingsSection(controller: switcherController)
                 case .panelSize:
                     PanelSizeSettingsSection()
                     RailIconsSettingsSection()
@@ -29,8 +43,6 @@ struct SettingsDetailView: View {
                     NetworkSettingsSection()
                 case .widgets: WidgetsSettingsSection()
                 case .network: NetworkSettingsSection()
-                case .alerts: AlertsSettingsSection()
-                case .windowSwitcher: WindowSwitcherSettingsSection(controller: switcherController)
                 case .about: AboutSettingsSection()
                 }
 

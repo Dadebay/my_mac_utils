@@ -4,7 +4,7 @@ import Foundation
 import GlassDoKit
 
 /// Telefondaki tek bir dosya ya da klasör.
-struct AndroidFile: Identifiable, Equatable {
+struct AndroidFile: Identifiable, Equatable, Sendable {
     var id: String { path }
     let name: String
     let path: String
@@ -30,6 +30,18 @@ struct AndroidFile: Identifiable, Equatable {
         guard !isOpenable else { return false }
         return ["jpg", "jpeg", "png", "heic", "heif", "gif", "webp", "bmp"]
             .contains((name as NSString).pathExtension.lowercased())
+    }
+}
+
+enum AndroidMediaFilter: String, CaseIterable {
+    case all, images, videos
+
+    func includes(_ file: AndroidFile) -> Bool {
+        switch self {
+        case .all: true
+        case .images: file.isImage
+        case .videos: file.isVideo
+        }
     }
 }
 
@@ -81,6 +93,46 @@ struct AndroidBatch: Equatable {
 
     func doneBytes(adding current: UInt64?) -> UInt64 {
         completedBytes + (current ?? 0)
+    }
+}
+
+/// Gönderilecek tek dosya. Klasörler dosyalarına açılıyor: klasörün kendi
+/// "boyutu" içindekileri kapsamıyor, 10 GB'lık gönderim 2 KB görünüyordu.
+struct AndroidUploadItem: Equatable, Sendable {
+    let url: URL
+    /// Gönderilen klasöre göre yol; tek başına seçilen dosyada `nil`.
+    var relativePath: String?
+    let size: UInt64
+
+    static func expand(_ root: URL) async throws -> [AndroidUploadItem] {
+        let manager = FileManager.default
+        func attributes(_ url: URL) throws -> [FileAttributeKey: Any] {
+            try manager.attributesOfItem(atPath: url.path)
+        }
+        func size(_ url: URL) throws -> UInt64 {
+            let found = try attributes(url.resolvingSymlinksInPath())
+            return found[.type] as? FileAttributeType == .typeDirectory
+                ? 0 : found[.size] as? UInt64 ?? 0
+        }
+        func walk(_ directory: URL, _ prefix: String) throws -> [AndroidUploadItem] {
+            try manager.contentsOfDirectory(atPath: directory.path).sorted().flatMap { name in
+                let url = directory.appendingPathComponent(name)
+                let path = prefix + name
+                if try attributes(url)[.type] as? FileAttributeType == .typeDirectory {
+                    let children = try walk(url, path + "/")
+                    // Boş klasör de bir öğe; yoksa telefonda hiç oluşmazdı.
+                    if !children.isEmpty { return children }
+                }
+                return [AndroidUploadItem(url: url, relativePath: path, size: try size(url))]
+            }
+        }
+
+        let resolved = root.resolvingSymlinksInPath()
+        if try attributes(resolved)[.type] as? FileAttributeType == .typeDirectory {
+            let children = try walk(resolved, "")
+            if !children.isEmpty { return children }
+        }
+        return [AndroidUploadItem(url: root, size: try size(root))]
     }
 }
 
@@ -201,13 +253,15 @@ struct AndroidFileService: Sendable {
     ) async throws {
         let watcher = onProgress.map { report in
             _Concurrency.Task {
-                while !_Concurrency.Task.isCancelled {
-                    try? await _Concurrency.Task.sleep(for: .milliseconds(300))
+                while (try? await _Concurrency.Task.sleep(for: .milliseconds(300))) != nil {
                     let done = (try? FileManager.default.attributesOfItem(
                         atPath: destination.path
                     )[.size] as? UInt64) ?? nil
                     let transfer = AndroidTransfer(name: file.name, done: done ?? 0, total: file.size)
-                    await MainActor.run { report(transfer) }
+                    // Biten dosyanın geç kalan ölçümü sıradakinin üstüne yazılmasın.
+                    await MainActor.run {
+                        if !_Concurrency.Task.isCancelled { report(transfer) }
+                    }
                 }
             }
         }
@@ -227,12 +281,27 @@ struct AndroidFileService: Sendable {
         try await push(source, toPath: remote, onProgress: onProgress)
     }
 
+    /// Klasörün telefondaki hedef yolu. `adb push` gibi: aynı adlı klasör
+    /// zaten varsa içine konuyor, var olan dosyaların üstüne yazılmıyor.
+    func folderDestination(named name: String, in remoteDirectory: String) async -> String {
+        let base = remoteDirectory.hasSuffix("/") ? remoteDirectory : remoteDirectory + "/"
+        let target = base + name
+        let exists = (try? await run(["shell", "test", "-d", shellQuoted(target)])) != nil
+        return exists ? target + "/" + name : target
+    }
+
     /// Hedefi klasör değil, tam dosya yolu olarak alan biçim. Kurulum
     /// paketi cihazda geçici bir yola kopyalanırken buna ihtiyaç var.
     func push(
         _ source: URL, toPath remote: String,
         onProgress: (@MainActor @Sendable (AndroidTransfer) -> Void)? = nil
     ) async throws {
+        // `adb push` boş klasörü sessizce atlıyor.
+        if (try? FileManager.default.contentsOfDirectory(atPath: source.path))?.isEmpty == true {
+            _ = try await run(["shell", "mkdir", "-p", shellQuoted(remote)])
+            return
+        }
+
         let total = (try? FileManager.default.attributesOfItem(
             atPath: source.path
         )[.size] as? UInt64) ?? nil
@@ -240,14 +309,16 @@ struct AndroidFileService: Sendable {
 
         let watcher = onProgress.map { report in
             _Concurrency.Task {
-                while !_Concurrency.Task.isCancelled {
-                    try? await _Concurrency.Task.sleep(for: .milliseconds(500))
+                while (try? await _Concurrency.Task.sleep(for: .milliseconds(500))) != nil {
                     // Telefondaki dosyanın büyümesi: yerelde olduğu gibi
                     // doğrudan okunamıyor, cihaza sorulması gerekiyor.
                     let output = try? await run(["shell", "stat", "-c", "%s", shellQuoted(remote)])
                     let done = output.flatMap { UInt64($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
                     let transfer = AndroidTransfer(name: name, done: done ?? 0, total: total)
-                    await MainActor.run { report(transfer) }
+                    // Biten dosyanın geç kalan ölçümü sıradakinin üstüne yazılmasın.
+                    await MainActor.run {
+                        if !_Concurrency.Task.isCancelled { report(transfer) }
+                    }
                 }
             }
         }

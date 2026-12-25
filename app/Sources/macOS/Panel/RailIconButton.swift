@@ -2,7 +2,9 @@ import GlassDoKit
 import SwiftUI
 
 struct RailIconButton: View {
+  @Environment(EdgePanelController.self) private var controller
   let systemName: String
+  let title: String
   var badge: Int? = nil
   var isActive: Bool = false
   var selectionID = "rail-content-selection"
@@ -130,7 +132,13 @@ struct RailIconButton: View {
       .contentShape(RoundedRectangle(cornerRadius: selectedCornerRadius, style: .continuous))
     }
     .buttonStyle(.pressScale(reduceMotion ? 1 : 0.96))
-    .frame(height: EdgeTokens.railRowHeight)
+    .help(title)
+    .accessibilityLabel(title)
+    .accessibilityAddTraits(isActive ? .isSelected : [])
+    .frame(
+      width: controller.edge.isHorizontal ? EdgeTokens.railRowHeight : nil,
+      height: EdgeTokens.railRowHeight
+    )
     .contentShape(Rectangle())
     .onHover { isHovering = $0 }
     .onChange(of: isActive) { _, active in

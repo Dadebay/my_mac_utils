@@ -110,6 +110,17 @@ struct MetaballZonesTests {
         #expect(MetaballZones.shouldReattachOnRelease(distance: 6, outwardVelocity: -400))
     }
 
+    @Test("Kenara yakın yavaş bırakılan baloncuk kolayca yapışıyor")
+    func nearbyReleaseSnapsToEdge() {
+        #expect(MetaballZones.shouldReattachOnRelease(distance: 12, outwardVelocity: 0))
+        #expect(!MetaballZones.shouldReattachOnRelease(distance: 30, outwardVelocity: 0))
+    }
+
+    @Test("Kenara tam değen baloncuk son hız örneğinden etkilenmiyor")
+    func flushReleaseAlwaysSnaps() {
+        #expect(MetaballZones.shouldReattachOnRelease(distance: 0, outwardVelocity: 1200))
+    }
+
     @Test("Dışarı doğru hızla bırakılan serbest baloncuk yapışmıyor")
     func outwardVelocityKeepsFreeBubbleDetached() {
         #expect(MetaballZones.shouldReattachOnRelease(distance: 6, outwardVelocity: 400) == false)

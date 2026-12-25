@@ -1,4 +1,30 @@
 import Testing
+
+struct DesktopWidgetGeometryTests {
+    @Test("Kısmen ekran dışındaki widget'ın kapatma düğmesi görünür alana taşınır")
+    func partiallyOffscreen() {
+        let screen = NSRect(x: 0, y: 24, width: 1440, height: 850)
+        let restored = EdgeGeometry.clampedWidgetFrame(
+            NSRect(x: 1390, y: 800, width: 340, height: 300), visible: screen
+        )
+        #expect(screen.contains(restored))
+        #expect(restored.size == NSSize(width: 340, height: 300))
+    }
+
+    @Test("Negatif koordinatlı harici ekrandaki geçerli widget yerinde kalır")
+    func externalScreen() {
+        let screen = NSRect(x: -1920, y: 24, width: 1920, height: 1056)
+        let frame = NSRect(x: -1500, y: 200, width: 340, height: 300)
+        #expect(EdgeGeometry.clampedWidgetFrame(frame, visible: screen) == frame)
+    }
+
+    @Test("Eski çözünürlükten büyük kalan widget yeni ekrana sığar")
+    func oversizedWidget() {
+        let screen = NSRect(x: 0, y: 24, width: 800, height: 600)
+        let frame = NSRect(x: 900, y: -400, width: 1000, height: 900)
+        #expect(EdgeGeometry.clampedWidgetFrame(frame, visible: screen) == screen)
+    }
+}
 import AppKit
 @testable import GlassDoKit
 
@@ -17,6 +43,56 @@ struct EdgeGeometryTests {
     func railFlushOnLeadingEdge() {
         let rail = EdgeGeometry.railFrame(edge: .leading, top: 800, height: 236, visible: screen)
         #expect(rail.minX == screen.minX)
+    }
+
+    @Test("Sağ ve sol rayın kenardan uzaklığı aynı hareketi ölçüyor")
+    func dockedGapUsesVisibleRailEdge() {
+        let trailing = EdgeGeometry.railFrame(edge: .trailing, top: 800, height: 236, visible: screen)
+        let leading = EdgeGeometry.railFrame(edge: .leading, top: 800, height: 236, visible: screen)
+        #expect(EdgeGeometry.dockedGap(of: trailing, edge: .trailing, visible: screen) == 0)
+        #expect(EdgeGeometry.dockedGap(of: leading, edge: .leading, visible: screen) == 0)
+        #expect(EdgeGeometry.dockedGap(of: trailing.offsetBy(dx: -12, dy: 0), edge: .trailing, visible: screen) == 12)
+        #expect(EdgeGeometry.dockedGap(of: leading.offsetBy(dx: 12, dy: 0), edge: .leading, visible: screen) == 12)
+    }
+
+    @Test("Üst ve alt raylar yataydır ve ekran kenarına yapışır")
+    func horizontalRailFrames() {
+        let top = EdgeGeometry.railFrame(edge: .top, top: 700, height: 420, width: 44, visible: screen)
+        let bottom = EdgeGeometry.railFrame(edge: .bottom, top: 700, height: 420, width: 44, visible: screen)
+        #expect(top.maxY == screen.maxY)
+        #expect(bottom.minY == screen.minY)
+        #expect(top.width == 420 && top.height == 44)
+        #expect(EdgeGeometry.dockedGap(of: top.offsetBy(dx: 0, dy: -12), edge: .top, visible: screen) == 12)
+        #expect(EdgeGeometry.dockedGap(of: bottom.offsetBy(dx: 0, dy: 12), edge: .bottom, visible: screen) == 12)
+    }
+
+    @Test("Yatay ray köşeye taşınırken ekranın içinde kalır")
+    func horizontalRailClampsPosition() {
+        let top = EdgeGeometry.railFrame(edge: .top, top: 5000, height: 420, visible: screen)
+        let bottom = EdgeGeometry.railFrame(edge: .bottom, top: -500, height: 420, visible: screen)
+        #expect(top.maxX == screen.maxX)
+        #expect(bottom.minX == screen.minX)
+    }
+
+    @Test("Üst ve alt rayın paneli ekrana doğru açılır")
+    func horizontalPanelsOpenInward() {
+        for edge in [ScreenEdge.top, .bottom] {
+            let rail = EdgeGeometry.railFrame(edge: edge, top: 700, height: 420, width: 44, visible: screen)
+            let expanded = EdgeGeometry.expandedFrame(
+                railFrame: rail, edge: edge,
+                panelSize: CGSize(width: 320, height: 400), visible: screen
+            )
+            #expect(expanded.minX >= screen.minX && expanded.maxX <= screen.maxX)
+            #expect(expanded.minY >= screen.minY && expanded.maxY <= screen.maxY)
+            if edge == .top { #expect(expanded.maxY == screen.maxY) }
+            if edge == .bottom { #expect(expanded.minY == screen.minY) }
+        }
+    }
+
+    @Test("En yakın kenar üst veya alt olabilir")
+    func detectsHorizontalEdges() {
+        #expect(EdgeGeometry.nearestEdge(point: NSPoint(x: 960, y: 1060), visible: screen) == .top)
+        #expect(EdgeGeometry.nearestEdge(point: NSPoint(x: 960, y: 20), visible: screen) == .bottom)
     }
 
     @Test("Ekran dışı dikey pozisyon görünür alana çekiliyor")

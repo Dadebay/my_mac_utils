@@ -1,6 +1,53 @@
 import Foundation
 import Testing
 
+struct BatterySnapshotTests {
+    @Test("Sensör yokken sıcaklık sıfır olmaz; kayıt ve yeniden okuma nil korur")
+    func unavailableTemperatureRoundTrip() throws {
+        let stats = BatteryStats()
+        #expect(stats.temperature == nil)
+        let data = try JSONEncoder().encode(stats)
+        let decoded = try JSONDecoder().decode(BatteryStats.self, from: data)
+        #expect(decoded == stats)
+        #expect(decoded.temperature == nil)
+    }
+
+    @Test("Eski sayısal sıcaklık kayıtları ve yeni ölçümler okunabilir")
+    func numericTemperatureCompatibility() throws {
+        var stats = BatteryStats()
+        stats.isPresent = true
+        stats.temperature = 34.69
+        let data = try JSONEncoder().encode(stats)
+        let decoded = try JSONDecoder().decode(BatteryStats.self, from: data)
+        #expect(decoded.temperature == 34.69)
+    }
+
+    @Test("Takılıyken boşalmanın sebebi: adaptör sınırda, giriş eksik ya da ölçüm yok")
+    func pluggedInDrainReason() {
+        func battery(amps: Double, inputMilliwatts: Int?) -> BatteryStats {
+            var stats = BatteryStats()
+            stats.isAdapterConnected = true
+            stats.voltage = 12
+            stats.amperage = amps
+            stats.charger = ChargerStats(
+                adapter: ["Watts": 30, "UsbHvcMenu": [["MaxVoltage": 20000], ["MaxVoltage": 5000]]],
+                telemetry: inputMilliwatts.map { ["SystemPowerIn": $0] }
+            )
+            return stats
+        }
+        #expect(battery(amps: -2, inputMilliwatts: 28_600).pluggedInDrain == .chargerAtLimit)
+        #expect(battery(amps: -2, inputMilliwatts: 10_000).pluggedInDrain == .inputBelowRating)
+        #expect(battery(amps: -2, inputMilliwatts: nil).pluggedInDrain == .unknown)
+        #expect(battery(amps: 2, inputMilliwatts: 28_600).pluggedInDrain == nil)
+        #expect(battery(amps: 0, inputMilliwatts: 28_600).pluggedInDrain == nil)
+        #expect(battery(amps: 2, inputMilliwatts: 28_600).charger?.offeredVoltages == [5, 20])
+
+        var unplugged = battery(amps: -2, inputMilliwatts: nil)
+        unplugged.isAdapterConnected = false
+        #expect(unplugged.pluggedInDrain == nil)
+    }
+}
+
 /// Bellek tablosunun sözleşmesi: tek bir "kullanılan" tanımı ve eski
 /// anlık görüntülerle uyum.
 ///

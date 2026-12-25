@@ -98,8 +98,8 @@ struct BatteryStats: Equatable, Sendable, Codable {
     var isPresent: Bool = false
     var hasPermanentFailure: Bool = false
 
-    /// Santigrat derece.
-    var temperature: Double = 0
+    /// Santigrat derece; sensör okunamıyorsa nil, sahte bir 0 °C değil.
+    var temperature: Double?
     /// Volt. Negatif akım deşarjı gösterir.
     var voltage: Double = 0
     var amperage: Double = 0
@@ -110,8 +110,22 @@ struct BatteryStats: Equatable, Sendable, Codable {
     var isCharging: Bool = false
     /// Dakika cinsinden kalan süre; sistem hesaplayamadığında nil.
     var minutesRemaining: Int?
+    /// Takılı güç kaynağı; takılı değilse nil. İsteğe bağlı olması eski
+    /// anlık görüntülerin okunabilmesi için de şart.
+    var charger: ChargerStats?
 
     var healthHistory: [Double] = []
+
+    /// Kablo takılı olduğu hâlde batarya boşalıyorsa sebebi. 1 W'ın altı
+    /// ölçüm gürültüsü sayılıyor.
+    var pluggedInDrain: PluggedInDrain? {
+        guard isAdapterConnected, power < -1 else { return nil }
+        guard let charger, charger.ratedWatts > 0, let input = charger.inputWatts else {
+            return .unknown
+        }
+        // Kayıp ve ölçüm payı: 30 W'lık adaptör sınırdayken ~28,6 W okunuyor.
+        return input >= charger.ratedWatts * 0.85 ? .chargerAtLimit : .inputBelowRating
+    }
 
     /// 0…1 arası sağlık. Yeni bataryalarda 1'in biraz üstüne çıkabildiği
     /// için üstten kırpılıyor.
@@ -128,6 +142,46 @@ struct BatteryStats: Equatable, Sendable, Codable {
         if percent >= 80 { return .fair }
         return .service
     }
+}
+
+/// Takılı adaptörün sunduğu ve kablodan fiilen gelen güç.
+struct ChargerStats: Equatable, Sendable, Codable {
+    /// Adaptörle anlaşılan üst sınır (W).
+    var ratedWatts: Double = 0
+    /// Adaptörün sunduğu gerilim kademeleri (V), küçükten büyüğe.
+    var offeredVoltages: [Double] = []
+    /// Kablodan ölçülen giriş; telemetri yoksa nil, sahte bir 0 değil.
+    var inputWatts: Double?
+    var inputVoltage: Double?
+    var inputAmperage: Double?
+    /// Mac'in batarya hariç o anki tüketimi (W).
+    var systemLoadWatts: Double?
+
+    /// `AdapterDetails` ve `PowerTelemetryData` sözlüklerinden; ikisi de
+    /// mV, mA ve mW taşıyor.
+    init(adapter: [String: Any], telemetry: [String: Any]?) {
+        ratedWatts = (adapter["Watts"] as? NSNumber)?.doubleValue ?? 0
+        offeredVoltages = Set(
+            (adapter["UsbHvcMenu"] as? [[String: Any]] ?? [])
+                .compactMap { ($0["MaxVoltage"] as? NSNumber)?.doubleValue }
+        ).map { $0 / 1000 }.sorted()
+
+        func milli(_ key: String) -> Double? {
+            (telemetry?[key] as? NSNumber).map { $0.doubleValue / 1000 }
+        }
+        inputWatts = milli("SystemPowerIn")
+        inputVoltage = milli("SystemVoltageIn")
+        inputAmperage = milli("SystemCurrentIn")
+        systemLoadWatts = milli("SystemLoad")
+    }
+}
+
+enum PluggedInDrain: Sendable {
+    /// Adaptör verebildiğinin tamamını veriyor, Mac daha fazlasını çekiyor.
+    case chargerAtLimit
+    /// Adaptörün gücü var ama Mac'e gelmiyor: kablo, port ya da ısı.
+    case inputBelowRating
+    case unknown
 }
 
 enum BatteryCondition: Sendable, Codable {

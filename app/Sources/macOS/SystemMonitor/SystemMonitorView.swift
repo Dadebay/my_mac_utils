@@ -4,7 +4,7 @@ import GlassDoKit
 struct SystemMonitorView: View {
     private let controller = SystemMonitorController.shared
     @State private var pendingQuit: RunningAppUsage?
-    /// Göstergede seçili dilim: aşağıdaki liste bunu gösteriyor.
+    /// Seçili kart: aşağıdaki liste bunu gösteriyor.
     /// Varsayılan "Uygulamalar" — sayfanın asıl sorusu genelde "hangi
     /// uygulama yiyor".
     @State private var selection: MemorySegment.Kind = .apps
@@ -44,11 +44,32 @@ struct SystemMonitorView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            summary
-            Divider().opacity(0.5)
-            listSection
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L10n.systemMonitorTitle)
+                        .font(.app(size: 24, weight: .semibold))
+                    Text(L10n.systemMonitorSubtitle(controller.apps.count))
+                        .font(.app(.bodyLarge))
+                        .foregroundStyle(.secondary)
+                }
+
+                usageCard
+
+                HStack(spacing: 16) {
+                    ForEach(segments.filter { $0.id == .apps || $0.id == .system }) { segment in
+                        segmentCard(segment)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+
+                listCard
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 16)
+            .padding(.bottom, 24)
         }
+        .scrollBounceBehavior(.basedOnSize)
         .navigationTitle(L10n.systemMonitorTitle)
         .navigationSubtitle(L10n.systemMonitorSubtitle(controller.apps.count))
         .task { controller.start() }
@@ -75,17 +96,51 @@ struct SystemMonitorView: View {
 
     // MARK: - Özet
 
-    /// Ekranın tepesindeki tek baskın bilgi: makinede ne kadar bellek
-    /// kullanıldığı. Altındaki çubuk bunun neye gittiğini gösteriyor.
-    private var summary: some View {
-        VStack(alignment: .leading, spacing: 14) {
+    /// Sayfanın tek baskın bilgisi: ne kadar bellek kullanılıyor. Altındaki
+    /// çubuk neye gittiğini, en alttaki satır geriye ne kaldığını söylüyor.
+    private var usageCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
             headline
             breakdownBar
-            legend
+            HStack(alignment: .top, spacing: 16) {
+                ForEach(segments.filter { $0.id == .cached || $0.id == .free }) { segment in
+                    figure(segment.label, segment.bytes, color: segment.color)
+                }
+                if controller.memory.swapTotal > 0 {
+                    figure(L10n.memorySwapLabel, controller.memory.swapUsed)
+                }
+            }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 16)
-        .padding(.bottom, 18)
+        .animation(barAnimation, value: controller.memory)
+        .dashboardCard()
+    }
+
+    /// Renk yalnızca çubukta karşılığı olan değerlerde: takas diskte
+    /// duruyor, RAM çubuğunun bir dilimi değil.
+    private func figure(_ label: String, _ bytes: UInt64, color: Color? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                if let color {
+                    Circle().fill(color).frame(width: 7, height: 7)
+                }
+                Text(label)
+                    .font(.app(.caption, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            valueText(bytes, size: 16)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func valueText(_ bytes: UInt64, size: CGFloat) -> some View {
+        Text(Self.text(bytes))
+            .font(.app(size: size, weight: .semibold))
+            .monospacedDigit()
+            .contentTransition(reduceMotion ? .identity : .numericText())
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
     }
 
     private var headline: some View {
@@ -93,10 +148,8 @@ struct SystemMonitorView: View {
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(L10n.memoryUsedLabel)
-                    .font(.app(.body, weight: .semibold))
-                    .kerning(0.5)
-                    .foregroundStyle(.tertiary)
-                    .textCase(.uppercase)
+                    .font(.app(.caption, weight: .medium))
+                    .foregroundStyle(.secondary)
 
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     Text(Self.text(memory.used))
@@ -124,7 +177,6 @@ struct SystemMonitorView: View {
                 .padding(.vertical, 4)
                 .background(Capsule().fill(Color.primary.opacity(0.07)))
         }
-        .animation(barAnimation, value: controller.memory)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
             L10n.memoryBreakdownDescription(Self.text(memory.used), Self.text(memory.total))
@@ -132,8 +184,7 @@ struct SystemMonitorView: View {
     }
 
     private var percentText: String {
-        let percent = Int((controller.memory.usedFraction * 100).rounded())
-        return "%\(percent)"
+        SystemFormat.percent(controller.memory.usedFraction, decimals: 0)
     }
 
     /// Segmentler soldan sağa yığılıyor; kalan boşluk doğrudan "boş"
@@ -155,106 +206,73 @@ struct SystemMonitorView: View {
                         let fraction = Double(segment.bytes) / total
                         Capsule()
                             .fill(segment.color)
-                            // Seçili dilim tam renkte, diğerleri geri
-                            // çekiliyor: göstergeye basmak yalnızca listeyi
-                            // değil çubuğu da değiştiriyor, yani hangi
-                            // bölüme baktığınız çubukta da görünüyor.
-                            .opacity(segment.id == selection ? 1 : 0.34)
                             .frame(width: fraction > 0.002 ? max(available * fraction, 4) : 0)
                     }
                 }
             }
         }
-        .frame(height: 10)
-        .animation(barAnimation, value: controller.memory)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selection)
+        .frame(height: 12)
         .accessibilityHidden(true)
     }
 
-    private var legend: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 132), spacing: 12, alignment: .leading)],
-            alignment: .leading,
-            spacing: 10
-        ) {
-            ForEach(segments) { segment in
-                legendItem(segment)
-            }
-        }
-        .animation(barAnimation, value: controller.memory)
-    }
-
-    /// Yalnızca süreç listesi olan iki dilim seçilebiliyor: önbellek ve boş
-    /// bellek bir sürecin değil, çekirdeğin muhasebesi — onlara basınca
-    /// gösterilecek bir liste yok.
-    private func isSelectable(_ kind: MemorySegment.Kind) -> Bool {
-        kind == .apps || kind == .system
-    }
-
-    @ViewBuilder
-    private func legendItem(_ segment: MemorySegment) -> some View {
+    /// Süreç listesi olan iki dilim kart olarak duruyor ve listeyi
+    /// seçiyor. Önbellek ile boş bellek çekirdeğin muhasebesi: onlara
+    /// basınca gösterilecek bir liste yok, o yüzden üstteki kartta sayılar.
+    private func segmentCard(_ segment: MemorySegment) -> some View {
         let isSelected = segment.id == selection
-        let selectable = isSelectable(segment.id)
+        let shape = RoundedRectangle(cornerRadius: Layout.Radius.card, style: .continuous)
 
-        Button {
-            guard selectable else { return }
+        return Button {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                 selection = segment.id
             }
         } label: {
-            HStack(spacing: 8) {
-                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                    .fill(segment.color)
-                    .frame(width: 8, height: 16)
-
-                VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: segment.id == .apps ? "square.grid.2x2.fill" : "gearshape.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(segment.color)
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(segment.color.opacity(0.14)))
                     Text(segment.label)
-                        .font(.app(.body))
-                        .foregroundStyle(.secondary)
+                        .font(.app(.bodyLarge, weight: .semibold))
                         .lineLimit(1)
-
-                    Text(Self.text(segment.bytes))
-                        .font(.app(.headline, weight: .semibold))
-                        .monospacedDigit()
-                        .contentTransition(reduceMotion ? .identity : .numericText())
+                    Spacer(minLength: 0)
+                    Text(SystemFormat.percent(
+                        Double(segment.bytes) / Double(max(controller.memory.total, 1)),
+                        decimals: 0
+                    ))
+                    .font(.app(.caption, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
                 }
-
-                Spacer(minLength: 0)
+                valueText(segment.bytes, size: 26)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background {
-                RoundedRectangle(cornerRadius: Layout.Radius.medium, style: .continuous)
-                    .fill(isSelected ? segment.color.opacity(0.14) : .clear)
-            }
+            .animation(barAnimation, value: controller.memory)
+            .dashboardCard()
             .overlay {
-                RoundedRectangle(cornerRadius: Layout.Radius.medium, style: .continuous)
-                    .strokeBorder(isSelected ? segment.color.opacity(0.45) : .clear, lineWidth: 1)
+                shape.strokeBorder(isSelected ? segment.color.opacity(0.55) : .clear, lineWidth: 1)
             }
-            .contentShape(RoundedRectangle(cornerRadius: Layout.Radius.medium, style: .continuous))
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .disabled(!selectable)
-        .help(selectable ? segment.label : "")
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
-    // MARK: - Uygulama listesi
+    // MARK: - Süreç listesi
 
-    private var listSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(selection == .system ? L10n.systemProcessesLabel : L10n.runningAppsLabel)
-                    .font(.app(.body, weight: .semibold))
-                    .kerning(0.5)
-                    .foregroundStyle(.tertiary)
-                    .textCase(.uppercase)
-                Spacer()
+    private var listCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(selection == .system ? L10n.systemProcessesLabel : L10n.runningAppsLabel)
+                .font(.app(.bodyLarge, weight: .semibold))
+
+            if let message = controller.actionMessage {
+                Text(message)
+                    .font(.app(.caption))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 14)
-            .padding(.bottom, 6)
 
             if visibleProcesses.isEmpty {
                 emptyState
@@ -262,6 +280,7 @@ struct SystemMonitorView: View {
                 list
             }
         }
+        .dashboardCard()
     }
 
     /// Seçili dilimin süreçleri, en çok yiyen on tanesi. Daha uzun bir
@@ -273,19 +292,17 @@ struct SystemMonitorView: View {
     }
 
     private var list: some View {
-        ScrollView {
-            LazyVStack(spacing: 3) {
-                ForEach(visibleProcesses) { app in
-                    AppUsageRow(
-                        app: app,
-                        fraction: fraction(of: app),
-                        valueText: Self.text(app.memoryBytes),
-                        onQuit: { pendingQuit = app }
-                    )
-                }
+        VStack(spacing: 4) {
+            ForEach(visibleProcesses) { app in
+                AppUsageRow(
+                    app: app,
+                    fraction: fraction(of: app),
+                    valueText: Self.text(app.memoryBytes),
+                    tint: selection == .system ? MemoryPalette.system : MemoryPalette.apps,
+                    onQuit: { pendingQuit = app }
+                )
+                .disabled(!app.isTerminable || controller.quittingPID == app.id)
             }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 14)
         }
     }
 
@@ -308,7 +325,7 @@ struct SystemMonitorView: View {
                 .font(.app(.headline))
                 .foregroundStyle(.secondary)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, minHeight: 140)
     }
 }
 
@@ -329,6 +346,8 @@ private struct AppUsageRow: View {
     let app: RunningAppUsage
     let fraction: Double
     let valueText: String
+    /// Seçili kartın rengi: liste hangi dilime ait, renkten de okunuyor.
+    let tint: Color
     let onQuit: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -397,8 +416,8 @@ private struct AppUsageRow: View {
                     .fill(
                         LinearGradient(
                             colors: [
-                                MemoryPalette.apps.opacity(0.28),
-                                MemoryPalette.apps.opacity(0.10),
+                                tint.opacity(0.28),
+                                tint.opacity(0.10),
                             ],
                             startPoint: .leading, endPoint: .trailing
                         )

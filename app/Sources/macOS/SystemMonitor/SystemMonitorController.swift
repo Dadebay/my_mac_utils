@@ -100,7 +100,11 @@ final class SystemMonitorController {
                     id: app.processIdentifier,
                     name: app.localizedName ?? L10n.s("Bilinmeyen", "Unknown", "Неизвестно"),
                     icon: app.icon,
-                    memoryBytes: Self.physicalFootprint(pid: app.processIdentifier) ?? 0
+                    memoryBytes: Self.physicalFootprint(pid: app.processIdentifier) ?? 0,
+                    isTerminable: ProcessSafety.canTerminate(
+                        pid: app.processIdentifier,
+                        name: ProcessSafety.processName(app.processIdentifier) ?? ""
+                    )
                 )
             }
             .sorted { $0.memoryBytes > $1.memoryBytes }
@@ -116,7 +120,7 @@ final class SystemMonitorController {
                 let name = Self.processName(pid)
                 return RunningAppUsage(
                     id: pid, name: name, icon: nil, memoryBytes: bytes,
-                    isTerminable: !Self.protectedProcessNames.contains(name)
+                    isTerminable: ProcessSafety.canTerminate(pid: pid, name: name)
                 )
             }
             .sorted { $0.memoryBytes > $1.memoryBytes }
@@ -124,13 +128,12 @@ final class SystemMonitorController {
         memory = SystemSampler.memoryStats()
     }
 
-    /// Kullanıcı bir satırdaki kapatma düğmesine bastığında çağrılır.
-    /// Yeniden çekmeyi beklemeden satırı hemen listeden düşürür — kapatma
-    /// isteği gönderildiği an geri bildirim istenmeyen bir gecikme olmasın.
     /// Eylemin sonucu. Başarısızlık sessiz kalmamalı: liste satırını
     /// silip "oldu" gibi davranmak, süreç hâlâ ayaktayken kullanıcıyı
     /// yanıltıyordu.
     private(set) var actionMessage: String?
+    private(set) var quittingPID: pid_t?
+    private var verificationTask: _Concurrency.Task<Void, Never>?
 
     func dismissActionMessage() {
         actionMessage = nil
@@ -138,19 +141,11 @@ final class SystemMonitorController {
 
     func quit(_ app: RunningAppUsage) {
         actionMessage = nil
-        // java, dart gibi çalışma zamanları Dock uygulaması değil:
-        // `NSRunningApplication` onlar için `nil` dönüyor ve panel "sinyal
-        // gönderilemedi" diyordu, oysa süreç kullanıcınındı ve kapatılabilirdi.
-        // Onlar doğrudan sinyal yolundan gidiyor.
-        guard let running = NSRunningApplication(processIdentifier: app.id) else {
-            terminate(app)
-            return
-        }
-        guard running.terminate() else {
+        guard app.isTerminable, ProcessTermination.request(pid: app.id) else {
             actionMessage = L10n.processQuitDenied(app.name)
             return
         }
-        apps.removeAll { $0.id == app.id }
+        actionMessage = L10n.processQuitRequested(app.name)
         verifyGone(app)
     }
 
@@ -159,17 +154,30 @@ final class SystemMonitorController {
     /// servisleri) kapanır kapanmaz yeniden doğuyor; kullanıcı "hiçbir şey
     /// olmadı" diye görüyordu, oysa olan şuydu.
     private func verifyGone(_ process: RunningAppUsage) {
-        _Concurrency.Task { @MainActor in
-            try? await _Concurrency.Task.sleep(for: .milliseconds(700))
-            guard kill(process.id, 0) == 0 else { return }
-            actionMessage = L10n.processQuitRestarted(process.name)
+        verificationTask?.cancel()
+        quittingPID = process.id
+        let rawName = ProcessSafety.processName(process.id) ?? process.name
+        verificationTask = _Concurrency.Task { @MainActor [weak self] in
+            for _ in 0..<30 {
+                try? await _Concurrency.Task.sleep(for: .milliseconds(500))
+                guard !_Concurrency.Task.isCancelled, let self else { return }
+                if !ProcessSafety.isRunning(process.id) {
+                    refresh()
+                    try? await _Concurrency.Task.sleep(for: .seconds(2))
+                    guard !_Concurrency.Task.isCancelled else { return }
+                    actionMessage = ProcessSafety.hasAnotherProcess(named: rawName, excluding: process.id)
+                        ? L10n.processQuitRestarted(process.name) : nil
+                    quittingPID = nil
+                    verificationTask = nil
+                    return
+                }
+            }
+            guard let self else { return }
+            actionMessage = L10n.processQuitStillRunning(process.name)
+            quittingPID = nil
+            verificationTask = nil
         }
     }
-
-    /// Korunan süreç isimleri artık `ProcessSafety`de: aynı kural ağ
-    /// panelinin süreç listesinde de geçerli ve iki kopya zamanla
-    /// birbirinden ayrışırdı.
-    private static var protectedProcessNames: Set<String> { ProcessSafety.protectedNames }
 
     /// Uygulama olmayan bir süreci sonlandırır.
     ///
@@ -179,21 +187,7 @@ final class SystemMonitorController {
     /// temizliğini yapıp çıkabilsin — açık dosyaları olan bir çalışma
     /// zamanını sertçe öldürmek veri kaybettirebilir.
     func terminate(_ process: RunningAppUsage) {
-        actionMessage = nil
-        guard process.isTerminable else {
-            actionMessage = L10n.processQuitDenied(process.name)
-            return
-        }
-
-        guard kill(process.id, SIGTERM) == 0 else {
-            // EPERM: sürecin sahibi başka bir kullanıcı (çoğu kez root) ya
-            // da sistem bütünlüğü koruması engelliyor.
-            actionMessage = L10n.processQuitDenied(process.name)
-            return
-        }
-
-        systemProcesses.removeAll { $0.id == process.id }
-        verifyGone(process)
+        quit(process)
     }
 
     // MARK: - Ölçüm
