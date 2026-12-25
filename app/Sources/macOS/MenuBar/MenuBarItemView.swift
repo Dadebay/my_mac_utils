@@ -593,7 +593,11 @@ private struct MenuBarBatteryGlyph: View {
     let color: Color
 
     /// Apple'ın menü çubuğundaki pilinden ölçüldü.
-    private static let size = CGSize(width: 23, height: 12)
+    private static let height: CGFloat = 12
+    /// "100" ve işaret yan yana kenarlara dayanıyordu; yalnızca o durumda
+    /// gövde uzuyor.
+    private var width: CGFloat { isCrowded ? 27 : 23 }
+    private var isCrowded: Bool { percent == 100 && symbol != nil }
 
     var body: some View {
         HStack(spacing: 1) {
@@ -605,7 +609,7 @@ private struct MenuBarBatteryGlyph: View {
                     label
                 }
                 .mask(alignment: .trailing) {
-                    Rectangle().frame(width: Self.size.width - filledWidth)
+                    Rectangle().frame(width: width - filledWidth)
                 }
 
                 ZStack {
@@ -617,7 +621,7 @@ private struct MenuBarBatteryGlyph: View {
                     Rectangle().frame(width: filledWidth)
                 }
             }
-            .frame(width: Self.size.width, height: Self.size.height)
+            .frame(width: width, height: Self.height)
             .clipShape(RoundedRectangle(cornerRadius: 3.8, style: .continuous))
 
             UnevenRoundedRectangle(bottomTrailingRadius: 1.4, topTrailingRadius: 1.4)
@@ -630,14 +634,14 @@ private struct MenuBarBatteryGlyph: View {
     }
 
     private var filledWidth: CGFloat {
-        Self.size.width * min(max(Double(percent ?? 0) / 100, 0), 1)
+        width * min(max(Double(percent ?? 0) / 100, 0), 1)
     }
 
     private var label: some View {
         HStack(spacing: 0.5) {
             Text(percent.map(String.init) ?? "—")
                 // Üç hane ve işaret aynı gövdeye ancak böyle sığıyor.
-                .font(.system(size: percent == 100 && symbol != nil ? 8.5 : 10, weight: .medium))
+                .font(.system(size: isCrowded ? 8.5 : 10, weight: .medium))
                 .tracking(-0.2)
             if let symbol {
                 Image(systemName: symbol)
